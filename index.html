@@ -42,8 +42,8 @@
         <p>Удобная читалка учебников, схемы с зумом пальцами, билеты и тесты на класс в кармане.</p>
       </div>
       <div>
-        <a id="apkLink" class="btn btn-android" href="https://https://github.competrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk">Скачать для Android (.apk)</a>
-        <div class="meta" id="apkMeta">Android 8.0+ · ~151 МБ</div>
+        <a id="apkLink" class="btn btn-android" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk">Скачать для Android (.apk)</a>
+        <div class="meta" id="apkMeta">Android 8.0+ · 144 МБ</div>
       </div>
     </div>
 
@@ -53,8 +53,8 @@
         <p>Полная настольная версия с окнами, быстрым поиском и тренажёром. Не требует установки.</p>
       </div>
       <div>
-        <a id="exeLink" class="btn btn-win" href="https://https://github.competrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe">Скачать для Windows (.exe)</a>
-        <div class="meta" id="exeMeta">Windows 7 / 10 / 11 · ~149 МБ</div>
+        <a id="exeLink" class="btn btn-win" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe">Скачать для Windows (.exe)</a>
+        <div class="meta" id="exeMeta">Windows 7 / 10 / 11 · 149 МБ</div>
       </div>
     </div>
   </div>
@@ -69,14 +69,14 @@
 </div>
 
 <script>
-fetch("https://api.https://github.competrovpetrov98-dotcom/metro-81717-download/releases/latest")
+fetch("https://api.github.com/repos/petrovpetrov98-dotcom/metro-81717-download/releases/latest")
   .then(r => r.ok ? r.json() : null)
   .then(rel => {
     if (!rel) return;
     if (rel.tag_name) document.getElementById("verBadge").textContent = "Актуальная версия " + rel.tag_name;
     (rel.assets || []).forEach(a => {
       const name = String(a.name || "").toLowerCase();
-      const mb = a.size ? (" · " + (a.size / 1048576).toFixed(1) + " МБ") : "";
+      const mb = a.size ? (" · " + (a.size / 1048576).toFixed(0) + " МБ") : "";
       if (name.endsWith(".apk")) {
         document.getElementById("apkLink").href = a.browser_download_url;
         document.getElementById("apkMeta").textContent = "Android 8.0+" + mb;
