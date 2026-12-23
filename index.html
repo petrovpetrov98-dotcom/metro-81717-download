@@ -1,91 +1,659 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Метро 81-717 — Справочник машиниста</title>
-<style>
-  :root { --bg: #0b1120; --card: #131c31; --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --green: #22c55e; --border: #1e293b; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 32px 16px; }
-  .wrap { max-width: 760px; width: 100%; }
-  header { text-align: center; margin-bottom: 32px; }
-  .badge { display: inline-block; background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid rgba(56,189,248,0.3); padding: 4px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
-  h1 { font-size: 32px; margin-bottom: 10px; letter-spacing: -0.5px; }
-  header p { color: var(--muted); font-size: 16px; line-height: 1.5; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; margin-bottom: 28px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; justify-content: space-between; }
-  .card h2 { font-size: 20px; margin-bottom: 8px; display: flex; align-items: center; gap: 10px; }
-  .card p { color: var(--muted); font-size: 14px; line-height: 1.5; margin-bottom: 20px; }
-  .btn { display: block; text-align: center; text-decoration: none; font-weight: 600; font-size: 15px; padding: 14px 18px; border-radius: 12px; transition: opacity .15s; }
-  .btn:hover { opacity: 0.9; }
-  .btn-android { background: var(--green); color: #052e16; }
-  .btn-win { background: var(--accent); color: #082f49; }
-  .meta { font-size: 12px; color: var(--muted); text-align: center; margin-top: 10px; }
-  .info { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; font-size: 14px; line-height: 1.6; color: var(--muted); }
-  .info strong { color: var(--text); }
-  .info ul { margin: 8px 0 0 20px; }
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>НОМЕРНОЙ — Справочник машиниста Нижегородского метрополитена</title>
+  <meta name="description" content="НОМЕРНОЙ — справочник машиниста Нижегородского метрополитена: 7 учебников с читалкой, наглядные электрические и пневматические схемы вагонов 81-717 / 81-714 в высоком разрешении с зумом, ТРА станций, сквозной поиск и 54 билета. Android и Windows, работает офлайн." />
+  <meta name="theme-color" content="#04070d" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="badge" id="verBadge">Актуальная версия v2.0.15</div>
-    <h1>Справочник машиниста · Метро 81-717</h1>
-    <p>Учебники, электрические схемы, ТРА станций и тренажёр билетов. Работает полностью без интернета.</p>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <header class="site-header" id="top">
+    <a class="brand" href="#top" aria-label="НОМЕРНОЙ — к началу страницы">
+      <span class="brand-mark">НОМЕРНОЙ</span>
+      <span class="brand-sub">Справочник машиниста</span>
+    </a>
+    <nav class="nav" aria-label="Разделы страницы">
+      <a href="#features">Возможности</a>
+      <a href="#preview">Интерфейс</a>
+      <a href="#download">Скачать</a>
+    </nav>
+    <div class="header-actions">
+      <a class="btn btn-glass btn-sm" href="#download">Скачать</a>
+    </div>
   </header>
 
-  <div class="grid">
-    <div class="card">
-      <div>
-        <h2>📱 Android (смартфон)</h2>
-        <p>Удобная читалка учебников, схемы с зумом пальцами, билеты и тесты на класс в кармане.</p>
+  <main>
+    <!-- HERO -->
+    <section class="hero" id="hero">
+      <div class="hero-bg" id="heroBg" aria-hidden="true">
+        <div class="hero-fallback">
+          <svg class="hero-rails" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <radialGradient id="heroTunnelGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0" stop-color="#38bdf8" stop-opacity="0.4" />
+                <stop offset="0.45" stop-color="#0ea5e9" stop-opacity="0.13" />
+                <stop offset="1" stop-color="#04070d" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="heroRailGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#8fd0ff" stop-opacity="0.05" />
+                <stop offset="0.55" stop-color="#bfe3ff" stop-opacity="0.45" />
+                <stop offset="1" stop-color="#e6f4ff" stop-opacity="0.82" />
+              </linearGradient>
+              <linearGradient id="heroFloorGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#0b1829" stop-opacity="0" />
+                <stop offset="1" stop-color="#0d1d33" stop-opacity="0.85" />
+              </linearGradient>
+              <filter id="heroLampGlow" x="-200%" y="-200%" width="500%" height="500%">
+                <feGaussianBlur stdDeviation="5" />
+              </filter>
+            </defs>
+            <rect width="1600" height="900" fill="#04070d" />
+            <ellipse cx="1010" cy="450" rx="560" ry="330" fill="url(#heroTunnelGlow)" />
+            <path d="M770 900 V520 Q770 330 1010 330 Q1250 330 1250 520 V900 Z" fill="#050a13" opacity="0.5" />
+            <path d="M700 900 H1320 L1010 505 Z" fill="url(#heroFloorGrad)" opacity="0.9" />
+            <g stroke="#1e3554" stroke-width="3" opacity="0.85">
+              <path d="M700 900 H1320" />
+              <path d="M758 820 H1262" />
+              <path d="M804 755 H1216" />
+              <path d="M843 702 H1177" />
+              <path d="M873 660 H1147" />
+              <path d="M897 626 H1123" />
+              <path d="M918 598 H1102" />
+              <path d="M934 576 H1086" />
+              <path d="M947 558 H1073" />
+              <path d="M957 544 H1063" />
+              <path d="M965 532 H1055" />
+              <path d="M972 522 H1048" />
+            </g>
+            <path d="M700 900 L1010 470 M1320 900 L1010 470" fill="none" stroke="url(#heroRailGrad)" stroke-width="7" />
+            <path d="M742 900 L1013 470 M1278 900 L1007 470" fill="none" stroke="#9fd8ff" stroke-opacity="0.28" stroke-width="2" />
+            <g filter="url(#heroLampGlow)" opacity="0.85">
+              <circle cx="911" cy="547" r="7" fill="#38bdf8" />
+              <circle cx="828" cy="612" r="8" fill="#34d399" />
+              <circle cx="751" cy="672" r="9" fill="#38bdf8" />
+              <circle cx="680" cy="728" r="11" fill="#34d399" />
+              <circle cx="614" cy="780" r="13" fill="#38bdf8" />
+              <circle cx="553" cy="827" r="15" fill="#34d399" />
+              <circle cx="498" cy="870" r="18" fill="#38bdf8" />
+              <circle cx="1109" cy="547" r="7" fill="#34d399" />
+              <circle cx="1192" cy="612" r="8" fill="#38bdf8" />
+              <circle cx="1268" cy="672" r="9" fill="#34d399" />
+              <circle cx="1340" cy="728" r="11" fill="#38bdf8" />
+              <circle cx="1406" cy="780" r="13" fill="#34d399" />
+              <circle cx="1467" cy="827" r="15" fill="#38bdf8" />
+              <circle cx="1522" cy="870" r="18" fill="#34d399" />
+            </g>
+            <g fill="#f0f9ff" opacity="0.85">
+              <circle cx="911" cy="547" r="2.4" /><circle cx="828" cy="612" r="2.8" /><circle cx="751" cy="672" r="3.2" /><circle cx="680" cy="728" r="3.8" /><circle cx="614" cy="780" r="4.4" /><circle cx="553" cy="827" r="5" /><circle cx="498" cy="870" r="5.6" />
+              <circle cx="1109" cy="547" r="2.4" /><circle cx="1192" cy="612" r="2.8" /><circle cx="1268" cy="672" r="3.2" /><circle cx="1340" cy="728" r="3.8" /><circle cx="1406" cy="780" r="4.4" /><circle cx="1467" cy="827" r="5" /><circle cx="1522" cy="870" r="5.6" />
+            </g>
+            <ellipse cx="1010" cy="468" rx="70" ry="26" fill="#7dd3fc" opacity="0.22" filter="url(#heroLampGlow)" />
+          </svg>
+        </div>
+        <div class="hero-media" id="heroMedia">
+          <video class="hero-video" id="heroVideo" src="hero_train.mp4" poster="hero_train.jpg" autoplay muted loop playsinline preload="metadata" disablepictureinpicture tabindex="-1"></video>
+        </div>
+        <div class="hero-canvas-wrap"><canvas id="heroCanvas"></canvas></div>
       </div>
-      <div>
-        <a id="apkLink" class="btn btn-android" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk">Скачать для Android (.apk)</a>
-        <div class="meta" id="apkMeta">Android 8.0+ · 144 МБ</div>
+      <div class="hero-vignette" aria-hidden="true"></div>
+
+      <div class="hero-content">
+        <div class="badge reveal">
+          <span class="badge-dot" aria-hidden="true"></span>
+          Нижегородский метрополитен
+        </div>
+        <h1 class="hero-title">
+          <span class="line hero-title-accent">НОМЕРНОЙ</span>
+        </h1>
+        <p class="hero-sub">Справочник машиниста Нижегородского метрополитена</p>
+        <p class="hero-lead">
+          Электрические и пневматические схемы вагонов 81-717 / 81-714 в высоком разрешении
+          с удобным зумом и пошаговым описанием работы цепей и аппаратов, ТРА станций,
+          7 учебников с читалкой, сквозной поиск и 54 билета. Всё в одном приложении — и офлайн.
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn btn-android" data-dl="apk" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+            <span class="btn-text">
+              <strong>Скачать для Android</strong>
+              <small>.apk · <span data-apk-size>144 МБ</span></small>
+            </span>
+          </a>
+          <a class="btn btn-windows" data-dl="exe" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            <span class="btn-text">
+              <strong>Скачать для Windows</strong>
+              <small>.exe · <span data-exe-size>149 МБ</span></small>
+            </span>
+          </a>
+          <button class="btn btn-glass btn-qr" type="button" data-qr aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h3M20 20v.01M17 17h.01"/></svg>
+            <span>QR-код</span>
+          </button>
+        </div>
+
+        <div class="hero-meta">
+          <span class="chip">Версия <strong data-ver>v2.0.15</strong></span>
+          <span class="chip">Android 8.0+</span>
+          <span class="chip">Windows 7 / 10 / 11</span>
+          <span class="chip">Работает без интернета</span>
+        </div>
+      </div>
+
+      <a class="scroll-hint" href="#features" aria-label="Листайте вниз">
+        <span aria-hidden="true"></span>
+        Листайте
+      </a>
+    </section>
+
+    <!-- MARQUEE -->
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <div class="marquee-group">
+          <span>Схемы 81-717 / 81-714 · зум</span><i></i>
+          <span>7 учебников</span><i></i>
+          <span>ТРА станций</span><i></i>
+          <span>54 билета</span><i></i>
+          <span>Сквозной поиск</span><i></i>
+          <span>Читалка с поиском</span><i></i>
+          <span>Офлайн</span><i></i>
+        </div>
+        <div class="marquee-group">
+          <span>Схемы 81-717 / 81-714 · зум</span><i></i>
+          <span>7 учебников</span><i></i>
+          <span>ТРА станций</span><i></i>
+          <span>54 билета</span><i></i>
+          <span>Сквозной поиск</span><i></i>
+          <span>Читалка с поиском</span><i></i>
+          <span>Офлайн</span><i></i>
+        </div>
       </div>
     </div>
 
-    <div class="card">
-      <div>
-        <h2>💻 Windows (компьютер)</h2>
-        <p>Полная настольная версия с окнами, быстрым поиском и тренажёром. Не требует установки.</p>
+    <!-- FEATURES -->
+    <section class="section" id="features">
+      <div class="section-head">
+        <span class="eyebrow">Возможности</span>
+        <h2>Всё для подготовки <span class="grad">и работы</span></h2>
+        <p>Учебники, наглядные электрические и пневматические схемы вагонов 81-717 / 81-714 в высоком разрешении, ТРА станций, сквозной поиск и 54 билета. Всё собрано в одном приложении и открывается даже без сети.</p>
       </div>
-      <div>
-        <a id="exeLink" class="btn btn-win" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe">Скачать для Windows (.exe)</a>
-        <div class="meta" id="exeMeta">Windows 7 / 10 / 11 · 149 МБ</div>
+
+      <div class="features-grid">
+        <article class="feature-card tilt" data-reveal style="--reveal-delay: 0ms">
+          <div class="feature-visual visual-circuit" aria-hidden="true">
+            <svg viewBox="0 0 400 190" preserveAspectRatio="xMidYMid meet">
+              <defs>
+                <linearGradient id="circuitGrad" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0" stop-color="#38bdf8" />
+                  <stop offset="1" stop-color="#34d399" />
+                </linearGradient>
+              </defs>
+              <g class="c-dim">
+                <path d="M20 46 H380" />
+                <path d="M20 150 H380" />
+                <path d="M80 46 V150" />
+                <path d="M200 46 V72 H260 V150" />
+                <path d="M320 46 V150" />
+                <path d="M118 108 H200" />
+              </g>
+              <g class="c-live">
+                <path class="flow flow-1" d="M20 46 H380" />
+                <path class="flow flow-2" d="M80 46 V150" />
+                <path class="flow flow-3" d="M200 46 V72 H260 V150" />
+                <path class="flow flow-4" d="M320 46 V150" />
+              </g>
+              <g class="c-el">
+                <rect x="66" y="86" width="28" height="22" rx="5" />
+                <rect x="186" y="98" width="28" height="22" rx="5" />
+                <circle cx="320" cy="112" r="13" />
+              </g>
+              <g class="c-nodes">
+                <circle cx="80" cy="46" r="3.5" />
+                <circle cx="200" cy="46" r="3.5" />
+                <circle cx="320" cy="46" r="3.5" />
+                <circle cx="80" cy="150" r="3.5" />
+                <circle cx="260" cy="150" r="3.5" />
+                <circle cx="320" cy="150" r="3.5" />
+              </g>
+            </svg>
+          </div>
+          <div class="feature-body">
+            <h3>Электрические схемы</h3>
+            <p>Наглядные электрические и пневматические схемы вагонов 81-717 / 81-714 в высоком разрешении. Удобный зум и пошаговое описание работы цепей и аппаратов.</p>
+            <ul class="tags">
+              <li>Высокое разрешение</li>
+              <li>Удобный зум</li>
+              <li>Пошаговое описание</li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="feature-card tilt" data-reveal style="--reveal-delay: 90ms">
+          <div class="feature-visual visual-tra" aria-hidden="true">
+            <div class="tra-list">
+              <div class="tra-row" style="--i: 0"><span class="tra-name">Парк Культуры</span><span class="tra-tag">ТРА</span></div>
+              <div class="tra-row" style="--i: 1"><span class="tra-name">Пролетарская</span><span class="tra-tag">ТРА</span></div>
+              <div class="tra-row" style="--i: 2"><span class="tra-name">Московская</span><span class="tra-tag">ТРА</span></div>
+              <div class="tra-row" style="--i: 3"><span class="tra-name">Горьковская</span><span class="tra-tag">ТРА</span></div>
+              <div class="tra-row" style="--i: 4"><span class="tra-name">Стрелка</span><span class="tra-tag">ТРА</span></div>
+              <div class="tra-row" style="--i: 5"><span class="tra-name">Буревестник</span><span class="tra-tag">ТРА</span></div>
+            </div>
+            <div class="tra-scan"></div>
+          </div>
+          <div class="feature-body">
+            <h3>ТРА станций</h3>
+            <p>Технико-распорядительные акты станций Автозаводской и Сормовско-Мещерской линий под рукой. Нужный документ открывается в пару нажатий.</p>
+            <ul class="tags">
+              <li>Все станции</li>
+              <li>Быстрый поиск</li>
+              <li>Офлайн</li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="feature-card tilt" data-reveal style="--reveal-delay: 0ms">
+          <div class="feature-visual visual-reader" aria-hidden="true">
+            <div class="mini-reader">
+              <div class="mini-toolbar">
+                <span class="pill">Устройство 81-717</span>
+                <span class="pill pill-on">Текст</span>
+                <span class="pill pill-dim">Скан</span>
+                <span class="pill">A−</span>
+                <span class="pill">A+</span>
+                <span class="pill pill-page">12 / 38</span>
+              </div>
+              <div class="mini-page">
+                <div class="mini-line w-96" style="--i: 0"></div>
+                <div class="mini-line w-88" style="--i: 1"></div>
+                <div class="mini-line w-100 hl" style="--i: 2"></div>
+                <div class="mini-line w-72" style="--i: 3"></div>
+                <div class="mini-line w-92" style="--i: 4"></div>
+                <div class="mini-line w-60" style="--i: 5"></div>
+                <div class="mini-line w-84" style="--i: 6"></div>
+              </div>
+            </div>
+          </div>
+          <div class="feature-body">
+            <h3>7 учебников с читалкой</h3>
+            <p>Режим «Текст» и «Скан», размер шрифта, поиск по книге и запоминание страницы. Учебник занимает весь экран.</p>
+            <ul class="tags">
+              <li>Текст и скан</li>
+              <li>Сквозной поиск</li>
+              <li>Шрифт 15–28 px</li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="feature-card tilt" data-reveal style="--reveal-delay: 90ms">
+          <div class="feature-visual visual-tickets" aria-hidden="true">
+            <div class="mini-tickets">
+              <div class="ticket-head"><span>Билеты 1–54</span><span class="ticket-count">54</span></div>
+              <div class="dot-grid" data-dot-grid></div>
+              <div class="ticket-q"><span>Билет 17 · вопрос 4 из 10</span><span class="ticket-check">✓</span></div>
+            </div>
+          </div>
+          <div class="feature-body">
+            <h3>54 билета</h3>
+            <p>Тренировка по билетам с таймером и проверкой ответов. Вопросы и билеты всегда под рукой.</p>
+            <ul class="tags">
+              <li>Таймер</li>
+              <li>Проверка ответов</li>
+              <li>Билеты 1–54</li>
+            </ul>
+          </div>
+        </article>
       </div>
+    </section>
+
+    <!-- PREVIEW -->
+    <section class="section" id="preview">
+      <div class="section-head">
+        <span class="eyebrow">Интерфейс</span>
+        <h2>Как это выглядит <span class="grad">внутри</span></h2>
+        <p>Один и тот же справочник на смартфоне и на компьютере. Переключите вид и посмотрите на экраны.</p>
+      </div>
+
+      <div class="preview-shell" data-reveal>
+        <div class="preview-controls">
+          <div class="seg" role="tablist" aria-label="Выбор устройства">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-view="phone">Смартфон</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="desktop">Компьютер</button>
+          </div>
+          <p class="preview-caption" id="previewCaption">Экран смартфона: читалка учебника, компактная полоска управления и 6 разделов внизу.</p>
+        </div>
+
+        <div class="preview-stage" id="previewStage">
+          <!-- Смартфон: макет мобильного интерфейса -->
+          <div class="preview-panel is-active" data-panel="phone">
+            <div class="phone-frame">
+              <div class="phone-screen">
+                <div class="appmob" aria-hidden="true">
+                  <div class="am-top">
+                    <strong class="am-brand">НОМЕРНОЙ</strong>
+                    <div class="am-actions">
+                      <span class="am-icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+                      <span class="am-rank" title="Звание: Машинист без класса, 28 очков">
+                        <svg viewBox="0 0 26 36"><path d="M5 4 L13 1 L21 4 L22 34 H4 Z" fill="#0f172a" stroke="#fbbf24" stroke-width="1.3"/><rect x="4" y="31.5" width="18" height="2.6" fill="#fbbf24"/></svg>
+                        <b>28</b>
+                      </span>
+                      <span class="am-ver">v2.0.15</span>
+                      <span class="am-icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg></span>
+                    </div>
+                  </div>
+
+                  <div class="am-toolbar">
+                    <span class="am-picker">Устройство 81-717 <i>▾</i></span>
+                    <span class="am-ms"><i class="on">Текст</i><i>Скан</i></span>
+                    <span class="am-tbtn">А−</span>
+                    <span class="am-tbtn">А+</span>
+                    <span class="am-pagenum">12 / 38</span>
+                    <span class="am-tbtn am-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg></span>
+                  </div>
+
+                  <div class="am-reader">
+                    <h4>Устройство вагона 81-717</h4>
+                    <p>Вагон 81-717 — головной вагон метрополитена с кабиной управления. Кузов несёт электрооборудование, а цепи управления собраны по релейной схеме.</p>
+                    <p>Перед выездом из депо машинист проверяет аппараты по <mark class="am-amber">ПТЭ</mark>: действие контроллера <mark>КВ</mark>, включение линейных контакторов <mark>ЛК</mark> и ход реостатного контроллера <mark>РК</mark>.</p>
+                    <p>При переводе <mark>КВ</mark> в положение «Ход-1» питание идёт по проводу <mark>№ 16</mark>. После 18-й позиции <mark>РК</mark> включаются контакторы <mark>КШ</mark> — ослабление поля тяговых двигателей.</p>
+                    <p>Сбор схемы контролируют по лампам пульта: <mark>ЛКВД</mark> и <mark>ЛКВП</mark>.</p>
+                  </div>
+
+                  <div class="am-nav">
+                    <span class="am-nav-item active">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20"/><path d="M8 7h8"/></svg>
+                      <span>Учебники</span>
+                    </span>
+                    <span class="am-nav-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h7"/><circle cx="20" cy="12" r="1.6"/><circle cx="3" cy="12" r="1.6"/></svg>
+                      <span>Схемы</span>
+                    </span>
+                    <span class="am-nav-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="13" rx="3"/><path d="M8 16v3M16 16v3M8 8h8M8 11h5"/><circle cx="9" cy="13" r=".7" fill="currentColor"/><circle cx="15" cy="13" r=".7" fill="currentColor"/></svg>
+                      <span>Станции</span>
+                    </span>
+                    <span class="am-nav-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+                      <span>Поиск</span>
+                    </span>
+                    <span class="am-nav-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M12 6v12" stroke-dasharray="2 3"/></svg>
+                      <span>Билеты</span>
+                    </span>
+                    <span class="am-nav-item">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 14h5"/></svg>
+                      <span>Предложения</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Компьютер: макет ПК-интерфейса -->
+          <div class="preview-panel" data-panel="desktop" aria-hidden="true">
+            <div class="desktop-viewport">
+              <div class="desktop-frame">
+                <div class="appwin" aria-hidden="true">
+                  <div class="aw-top">
+                    <div class="aw-brand-text">
+                      <strong>Метро 81-717</strong>
+                      <span>Справочник машиниста · <b>V2</b></span>
+                    </div>
+                    <div class="aw-actions">
+                      <span class="aw-ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>На телефон</span>
+                      <span class="aw-iconbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span>
+                      <span class="aw-rank" title="Звание: Машинист 3 класса">
+                        <svg viewBox="0 0 26 36"><path d="M5 4 L13 1 L21 4 L22 34 H4 Z" fill="#0f172a" stroke="#fbbf24" stroke-width="1.3"/><rect x="4" y="31.5" width="18" height="2.6" fill="#fbbf24"/><circle cx="13" cy="17" r="2.1" fill="#fbbf24"/></svg>
+                        <span>Машинист 3 класса</span>
+                      </span>
+                      <span class="aw-ver">v2.0.15</span>
+                      <span class="aw-update"><span class="aw-dot"></span>Обновления<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg></span>
+                    </div>
+                  </div>
+
+                  <div class="aw-tabstrip">
+                    <span class="aw-tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h7"/><circle cx="20" cy="12" r="1.6"/><circle cx="3" cy="12" r="1.6"/></svg>Электрические схемы<span class="aw-tab-x">×</span></span>
+                    <span class="aw-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20"/></svg>Учебники<span class="aw-tab-x">×</span></span>
+                    <span class="aw-tab-add">+</span>
+                    <span class="aw-tabstrip-fill"></span>
+                    <span class="aw-tabstrip-hint"><kbd>Ctrl</kbd>+<kbd>T</kbd> новая вкладка</span>
+                  </div>
+
+                  <nav class="aw-nav">
+                    <span class="aw-nav-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20"/><path d="M8 7h8"/></svg>Учебники</span>
+                    <span class="aw-nav-btn active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h7"/><circle cx="20" cy="12" r="1.6"/><circle cx="3" cy="12" r="1.6"/></svg>Электрические схемы</span>
+                    <span class="aw-nav-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="13" rx="3"/><path d="M8 16v3M16 16v3M8 8h8M8 11h5"/><circle cx="9" cy="13" r=".7" fill="currentColor"/><circle cx="15" cy="13" r=".7" fill="currentColor"/></svg>ТРА станций</span>
+                    <span class="aw-nav-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>Поиск</span>
+                    <span class="aw-nav-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M12 6v12" stroke-dasharray="2 3"/></svg>Билеты</span>
+                    <span class="aw-nav-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 14h5"/></svg>Предложения</span>
+                  </nav>
+
+                  <div class="aw-main">
+                    <div class="aw-pagehead">
+                      <div>
+                        <h1>Схемы</h1>
+                        <p>Цепи управления — сбор схемы на ход, пошаговое описание работы аппаратов</p>
+                      </div>
+                      <div class="aw-seg"><span>Силовая схема</span><span class="active">Цепи управления</span><span>Вспомогательные схемы</span></div>
+                    </div>
+
+                    <div class="aw-layout">
+                      <aside class="aw-pane aw-card">
+                        <div class="aw-pane-head"><strong>Режимы</strong><span class="tiny">5</span></div>
+                        <div class="aw-mode-list">
+                          <span class="aw-mode active"><strong>Ход-1</strong><span>Сбор схемы на Ход</span></span>
+                          <span class="aw-mode"><strong>Ход-2</strong><span>Ослабление поля</span></span>
+                          <span class="aw-mode"><strong>Ход-3</strong><span>Полное ослабление</span></span>
+                          <span class="aw-mode"><strong>Тормоз-1</strong><span>Сбор схемы на Тормоз</span></span>
+                          <span class="aw-mode"><strong>Тормоз-2</strong><span>Электрическое торможение</span></span>
+                        </div>
+                      </aside>
+
+                      <section class="aw-viewer">
+                        <svg class="aw-svg" viewBox="0 0 460 336" preserveAspectRatio="xMidYMid meet">
+                          <defs>
+                            <pattern id="awGridP" width="20" height="20" patternUnits="userSpaceOnUse">
+                              <path d="M20 0H0V20" fill="none" stroke="rgba(126,158,214,0.1)" stroke-width="1" />
+                            </pattern>
+                          </defs>
+                          <rect width="460" height="336" fill="url(#awGridP)" />
+
+                          <!-- провода -->
+                          <g class="aw-wires">
+                            <path class="w1" d="M28 48 H432" />
+                            <path class="w2" d="M28 296 H432" />
+                            <path class="w1" d="M96 48 V78 M384 48 V112" />
+                            <path class="w16" d="M96 124 V202 M96 160 H300 M300 160 V192 M96 232 V296 M300 232 V296" />
+                            <path class="w16" d="M210 160 V193 M210 219 V296" />
+                            <path class="w1" d="M384 150 V190 M384 218 V296" />
+                          </g>
+
+                          <!-- неоновая подсветка прохождения тока -->
+                          <g class="aw-flow-group">
+                            <path class="aw-flow" d="M28 48 H96 V296" />
+                            <path class="aw-flow f2" d="M96 160 H300 V296" />
+                            <path class="aw-flow f3" d="M210 160 V296" />
+                            <path class="aw-flow f4" d="M384 48 V296" />
+                            <path class="aw-flow f5" d="M300 296 H432" />
+                          </g>
+
+                          <!-- аппараты -->
+                          <g class="aw-comp">
+                            <circle cx="96" cy="78" r="4" />
+                            <circle cx="96" cy="124" r="4" />
+                            <path class="aw-lever" d="M96 78 L110 121" />
+
+                            <rect x="74" y="202" width="44" height="30" rx="5" />
+                            <text class="aw-lbl" x="96" y="217">ЛК</text>
+
+                            <circle cx="300" cy="212" r="20" />
+                            <path class="aw-arc" d="M287 206 A14 14 0 1 1 297 224" />
+                            <path class="aw-arc-head" d="M295 219 L298 224.5 L292.5 225" />
+                            <text class="aw-lbl" x="300" y="207">РК</text>
+                            <text class="aw-tiny" x="300" y="218">1–18</text>
+
+                            <circle cx="210" cy="206" r="13" />
+                            <path class="aw-lamp" d="M202.8 198.8 L217.2 213.2 M217.2 198.8 L202.8 213.2" />
+
+                            <circle cx="384" cy="112" r="4" />
+                            <circle cx="384" cy="150" r="4" />
+                            <path class="aw-lever" d="M384 112 L398 147" />
+
+                            <rect x="362" y="190" width="44" height="28" rx="5" />
+                            <text class="aw-lbl" x="384" y="205">КШ</text>
+                          </g>
+
+                          <!-- подписи -->
+                          <g class="aw-labels">
+                            <rect class="aw-pill aw-pill1" x="20" y="27" width="36" height="17" rx="8" />
+                            <text class="aw-lab1" x="38" y="39">№ 1</text>
+                            <rect class="aw-pill aw-pill2" x="20" y="304" width="36" height="17" rx="8" />
+                            <text class="aw-lab2" x="38" y="316">№ 2</text>
+                            <rect class="aw-pill aw-pill16" x="148" y="134" width="44" height="17" rx="8" />
+                            <text class="aw-lab16" x="170" y="146">№ 16</text>
+                            <text class="aw-t" x="116" y="92">КВ «Ход-1»</text>
+                            <text class="aw-tiny" x="228" y="203">ЛКВД</text>
+                            <text class="aw-tiny" x="404" y="126">КШ</text>
+                            <text class="aw-note" x="432" y="30">81-717 · цепи управления</text>
+                          </g>
+                        </svg>
+                        <div class="aw-vtools"><span>−</span><span class="zoom">100%</span><span>+</span><span>⛶</span></div>
+                        <div class="aw-vhint">Колесо мыши — зум · перетаскивание — панорама</div>
+                      </section>
+
+                      <aside class="aw-info aw-card">
+                        <div class="aw-info-head">
+                          <h2>Ход-1</h2>
+                          <p>Цепи управления — сбор схемы на Ход</p>
+                        </div>
+                        <div class="aw-chips"><span class="on">ЛК</span><span class="on">РК</span><span class="on">КШ</span><span>КВ</span><span>1</span><span>2</span><span>16</span><span>ТЭД</span><span>ЛКВД</span></div>
+                        <div class="aw-block">
+                          <h3>Что происходит</h3>
+                          <p class="aw-summary">При переводе <mark>КВ</mark> в «Ход-1» напряжение с провода <mark>№ 1</mark> через контакт КВ поступает на провод <mark>№ 16</mark>. Включаются линейные контакторы <mark>ЛК</mark>, реостатный контроллер <mark>РК</mark> выводит пусковые резисторы, контакторы <mark>КШ</mark> ослабляют поле ТЭД. Схема собрана на ход — горит лампа <mark>ЛКВД</mark>.</p>
+                        </div>
+                        <div class="aw-block aw-block-last">
+                          <h3>Путь тока</h3>
+                          <div class="aw-steps">
+                            <div class="aw-step"><i>1</i>«+» с провода <mark>№ 1</mark> → контакт <mark>КВ</mark> «Ход-1» → провод <mark>№ 16</mark> → катушка <mark>ЛК</mark>.</div>
+                            <div class="aw-step"><i>2</i><mark>ЛК</mark> включается: силовые контакты замыкают цепь ТЭД, блок-контакт подаёт питание на <mark>РК</mark>.</div>
+                            <div class="aw-step"><i>3</i><mark>РК</mark> переходит с 1-й на 18-ю позицию, выводя пусковые резисторы.</div>
+                            <div class="aw-step"><i>4</i>Замыкаются контакты <mark>КШ</mark> — ослабление поля ТЭД. Схема на ход собрана.</div>
+                          </div>
+                        </div>
+                      </aside>
+                    </div>
+                  </div>
+
+                  <div class="aw-status"><span>Готово</span><span>Схем: 15 · станций: 15 · билетов: 54</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD -->
+    <section class="section" id="download">
+      <div class="download-shell" data-reveal>
+        <div class="download-info">
+          <span class="eyebrow">Скачать</span>
+          <h2>Установите за <span class="grad">одну минуту</span></h2>
+          <p>Обе версии содержат один и тот же справочник. Приложение работает без интернета, а новые версии приходят с GitHub Releases.</p>
+          <ul class="check-list">
+            <li>7 учебников с читалкой и поиском</li>
+            <li>Электрические и пневматические схемы 81-717 / 81-714</li>
+            <li>ТРА станций и 54 билета</li>
+            <li>Сквозной поиск по всем разделам</li>
+          </ul>
+          <a class="link-arrow" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases" target="_blank" rel="noopener">Все версии на GitHub <span aria-hidden="true">→</span></a>
+        </div>
+
+        <div class="download-cards">
+          <div class="dl-card dl-android">
+            <div class="dl-head">
+              <span class="dl-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+              </span>
+              <div>
+                <h3>Android</h3>
+                <p>Смартфон или планшет · Android 8.0+</p>
+              </div>
+            </div>
+            <div class="dl-meta">
+              <span>APK · <span data-apk-size>144 МБ</span></span>
+              <span>Версия <span data-ver>v2.0.15</span></span>
+            </div>
+            <a class="btn btn-android btn-wide" data-dl="apk" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk">Скачать для Android (.apk)</a>
+          </div>
+
+          <div class="dl-card dl-windows">
+            <div class="dl-head">
+              <span class="dl-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              </span>
+              <div>
+                <h3>Windows</h3>
+                <p>Компьютер · Windows 7 / 10 / 11</p>
+              </div>
+            </div>
+            <div class="dl-meta">
+              <span>EXE · <span data-exe-size>149 МБ</span></span>
+              <span>Версия <span data-ver>v2.0.15</span></span>
+            </div>
+            <a class="btn btn-windows btn-wide" data-dl="exe" href="https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe">Скачать для Windows (.exe)</a>
+          </div>
+
+          <div class="dl-qr-row">
+            <button class="btn btn-glass" type="button" data-qr aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h3M20 20v.01M17 17h.01"/></svg>
+              <span>Показать QR-код для телефона</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark">НОМЕРНОЙ</span>
+        <p>Справочник машиниста Нижегородского метрополитена. Работает офлайн.</p>
+      </div>
+      <p class="footer-note">© 2026 НОМЕРНОЙ · Нижегородский метрополитен · Обновления через GitHub Releases</p>
+    </div>
+  </footer>
+
+  <!-- QR MODAL -->
+  <div class="modal" id="qrModal" aria-hidden="true">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+      <button class="modal-close" type="button" data-close-modal aria-label="Закрыть окно">×</button>
+      <span class="eyebrow">Быстрая установка</span>
+      <h3 id="qrTitle">Скачать на телефон</h3>
+      <p>Наведите камеру смартфона на QR-код — ссылка откроется сразу.</p>
+      <div class="qr-tabs" role="tablist" aria-label="Куда ведёт QR-код">
+        <button class="qr-tab is-active" type="button" role="tab" data-qr-target="apk" aria-selected="true">Скачать APK</button>
+        <button class="qr-tab" type="button" role="tab" data-qr-target="site" aria-selected="false">Страница сайта</button>
+      </div>
+      <div class="qr-box" id="qrBox">
+        <img id="qrImage" alt="QR-код для скачивания приложения" width="220" height="220" />
+      </div>
+      <p class="qr-note" id="qrNote">QR-код ведёт на прямую загрузку APK.</p>
     </div>
   </div>
 
-  <div class="info">
-    <strong>Памятка по установке для коллег:</strong>
-    <ul>
-      <li><strong>На Android:</strong> после скачивания откройте файл <code>Metro_81-717.apk</code> из папки «Загрузки» и подтвердите установку.</li>
-      <li><strong>На Windows:</strong> просто запустите скачанный <code>81-717.exe</code> — если SmartScreen покажет предупреждение, нажмите «Подробнее → Выполнить в любом случае».</li>
-    </ul>
-  </div>
-</div>
-
-<script>
-fetch("https://api.github.com/repos/petrovpetrov98-dotcom/metro-81717-download/releases/latest")
-  .then(r => r.ok ? r.json() : null)
-  .then(rel => {
-    if (!rel) return;
-    if (rel.tag_name) document.getElementById("verBadge").textContent = "Актуальная версия " + rel.tag_name;
-    (rel.assets || []).forEach(a => {
-      const name = String(a.name || "").toLowerCase();
-      const mb = a.size ? (" · " + (a.size / 1048576).toFixed(0) + " МБ") : "";
-      if (name.endsWith(".apk")) {
-        document.getElementById("apkLink").href = a.browser_download_url;
-        document.getElementById("apkMeta").textContent = "Android 8.0+" + mb;
-      } else if (name.endsWith(".exe")) {
-        document.getElementById("exeLink").href = a.browser_download_url;
-        document.getElementById("exeMeta").textContent = "Windows 7 / 10 / 11" + mb;
-      }
-    });
-  }).catch(() => {});
-</script>
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
