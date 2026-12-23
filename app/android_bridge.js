@@ -6,6 +6,20 @@
   const VK_API_BASE = "https://api.vk.com/method/";
   const VK_API_VERSION = "5.199";
   const VK_TIMEOUT = 4500;
+  function platformName() {
+    try {
+      if (window.Capacitor && typeof window.Capacitor.getPlatform === "function") {
+        const pl = window.Capacitor.getPlatform();
+        if (pl === "android") return "Android APK";
+        if (pl === "ios") return "iOS PWA";
+      }
+    } catch (e) { }
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent || "")) return "iOS PWA / Web";
+    return "Web";
+  }
+  function isWebMode() {
+    return !(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApkUpdater);
+  }
   const GITHUB_REPO_DEFAULT = "petrovpetrov98-dotcom/metro-81717-download";
   // Публичный репозиторий: токен не нужен, запросы идут без авторизации.
   const GITHUB_TOKEN = "";
@@ -107,7 +121,38 @@
     return await r.json();
   }
 
+  function vkJsonp(method, params, timeoutMs) {
+    return new Promise(function (resolve) {
+      const cb = "metro_vk_cb_" + Math.random().toString(36).slice(2);
+      const q = Object.keys(params || {}).map(function (key) {
+        return encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+      }).join("&");
+      const url = VK_API_BASE + method + "?" + q + "&callback=" + encodeURIComponent(cb);
+      const script = document.createElement("script");
+      let done = false;
+      function finish(data) {
+        if (done) return;
+        done = true;
+        try { delete window[cb]; } catch (e) { window[cb] = undefined; }
+        if (script.parentNode) script.parentNode.removeChild(script);
+        resolve(data || null);
+      }
+      window[cb] = function (data) { finish(data); };
+      script.onerror = function () { finish(null); };
+      script.src = url;
+      document.head.appendChild(script);
+      setTimeout(function () { finish(null); }, timeoutMs || VK_TIMEOUT);
+    });
+  }
+
   async function vkApiCall(method, params, timeoutMs) {
+    const ms = timeoutMs || VK_TIMEOUT;
+    if (!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp)) {
+      const data = await vkJsonp(method, Object.assign({}, params || {}, { v: (params && params.v) || VK_API_VERSION }), ms);
+      if (!data) throw new Error("ошибка сети VK");
+      if (data.error) throw new Error(data.error.error_msg || "ошибка VK API");
+      return data || {};
+    }
     const query = Object.keys(params || {}).map(function (key) {
       return encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
     }).join("&");
@@ -164,11 +209,104 @@
     return (cache[docId] = (r || []).map((it, i) => ({ n: +(it.n || i + 1), image: "data/" + String(it.image || "").replace(/^\/+/, ""), text: it.text || "" })));
   }
 
+  const _searchCache = { entries: null, promise: null };
+  async function buildSearchEntries() {
+    const entries = [];
+    let boot = {};
+    try { boot = await rawApi.bootstrap(); } catch (e) { boot = {}; }
+    for (const section of (boot.sections || [])) {
+      for (const mode of (section.modes || [])) {
+        let text = [mode.summary || ""].concat(mode.steps || []).join("\n");
+        text = text.replace(/\[DRAWING_ONLY\]/gi, " ");
+        entries.push({ kind: "scheme", kind_label: "Схемы", title: (section.title || "") + " — " + (mode.title || ""), sub: mode.subtitle || "", text: text, target: { section: section.id, mode: mode.id } });
+      }
+    }
+    for (const line of (boot.stations || [])) {
+      for (const station of (line.stations || [])) {
+        const sigText = (station.signals || []).map(function (row) { return (row || []).join(" "); }).join("\n");
+        let text = ((station.text || "") + "\n" + sigText).replace(/\[DRAWING_ONLY\]/gi, " ");
+        entries.push({ kind: "station", kind_label: "Станции", title: station.name, sub: line.name, text: text, target: { line: line.name, name: station.name, image: station.image } });
+      }
+    }
+    let tickets = {};
+    try { tickets = await rawApi.tickets(); } catch (e) { tickets = bundle().tickets || {}; }
+    tickets = tickets || bundle().tickets || {};
+    for (const cls of (tickets.classes || [])) {
+      for (const ticket of (cls.tickets || [])) {
+        for (let qi = 0; qi < ((ticket.questions || []).length); qi++) {
+          const qa = ticket.questions[qi] || {};
+          const answers = ((qa.a || []).map(function (a) { return a && a.x; })).join(" ");
+          const q = String(qa.q || "").replace(/\[DRAWING_ONLY\]/gi, " ");
+          const ans = String(answers || "").replace(/\[DRAWING_ONLY\]/gi, " ");
+          entries.push({ kind: "ticket", kind_label: "Билеты", title: "Билет " + ticket.n + " · " + cls.name, sub: q, text: q + "\n" + ans, target: { class_id: cls.id, ticket: ticket.n, question: qi } });
+        }
+      }
+    }
+    let library = [];
+    try { library = await (await fetch("data/library.json")).json(); } catch (e) { library = []; }
+    for (const book of (library || [])) {
+      const id = book.id;
+      let pages = [];
+      try { pages = await getPages(id); } catch (e) { pages = []; }
+      for (const page of (pages || [])) {
+        let text = String(page.text || "").replace(/\[DRAWING_ONLY\]/gi, " ");
+        if (!text.trim()) continue;
+        entries.push({ kind: "book", kind_label: "Учебники", title: (book.short || book.title || id) + " — стр. " + page.n, sub: book.title || id, text: text, target: { doc: id, page: page.n } });
+      }
+    }
+    return entries;
+  }
+  async function searchEntries() {
+    if (!_searchCache.entries) {
+      if (!_searchCache.promise) {
+        _searchCache.promise = buildSearchEntries().then(function (e) { _searchCache.entries = e || []; return _searchCache.entries; }).catch(function () { _searchCache.entries = []; return []; });
+      }
+      await _searchCache.promise;
+    }
+    return _searchCache.entries || [];
+  }
+  function _snippet(text, tokens) {
+    const t = String(text || "");
+    const low = t.toLowerCase();
+    let pos = -1;
+    for (const token of tokens) { const i = low.indexOf(token); if (i >= 0) { pos = i; break; } }
+    if (pos < 0) {
+      const clean = t.replace(/\s+/g, " ").trim();
+      return clean.slice(0, 220) + (clean.length > 220 ? "…" : "");
+    }
+    const start = Math.max(0, pos - 110);
+    const end = Math.min(t.length, pos + 110);
+    const chunk = t.slice(start, end).replace(/\s+/g, " ").trim();
+    return (start ? "…" : "") + chunk + (end < t.length ? "…" : "");
+  }
+  async function searchQuery(query, limit) {
+    query = String(query || "").trim();
+    if (query.length < 2) return [];
+    const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const entries = await searchEntries();
+    const results = [];
+    for (const entry of entries) {
+      const haystack = (entry.title + "\n" + entry.sub + "\n" + entry.text).toLowerCase();
+      if (!tokens.every(function (token) { return haystack.indexOf(token) !== -1; })) continue;
+      let score = 0;
+      const titleLow = entry.title.toLowerCase();
+      for (const token of tokens) {
+        if (titleLow.indexOf(token) !== -1) score += 12;
+        const matches = haystack.split(token).length - 1;
+        score += Math.min(matches, 8);
+      }
+      results.push({ kind: entry.kind, kind_label: entry.kind_label, title: entry.title, sub: entry.sub, snippet: _snippet(entry.text, tokens), target: entry.target, _score: score });
+    }
+    results.sort(function (a, b) { return (b._score - a._score) || String(a.title).localeCompare(String(b.title)); });
+    for (const item of results) delete item._score;
+    return results.slice(0, (limit || 60));
+  }
+
   const rawApi = {
     async bootstrap() {
       const b = bundle();
-      const boot = Object.assign({ app: { version: b.version || "2.0.19", build: "Android APK" } }, b.boot || {});
-      boot.app = Object.assign({}, boot.app, { version: b.version || "2.0.19", build: "Android APK", frozen: false });
+      const boot = Object.assign({ app: { version: b.version || "2.0.20", build: "Android APK" } }, b.boot || {});
+      boot.app = Object.assign({}, boot.app, { version: b.version || "2.0.20", build: "Android APK", frozen: false });
       if (!boot.stats) {
         const sc = (boot.sections || []).reduce((s, x) => s + ((x.modes || []).length), 0);
         const st = (boot.stations || []).reduce((s, x) => s + ((x.stations || []).length), 0);
@@ -179,6 +317,7 @@
       return boot;
     },
     async tickets() { return bundle().tickets || { ok: true, classes: [] }; },
+    async search(q, limit) { const items = await searchQuery(q, limit || 60); return { ok: true, items: items }; },
     async book_page(id, p) { const a = await getPages(id); if (!a.length) return { ok: false }; const i = Math.max(0, Math.min(a.length - 1, (+p || 1) - 1)); return { ok: true, total: a.length, page: i + 1, image: a[i].image, text: a[i].text }; },
     async book_search(id, q) { const s = String(q || "").trim().toLowerCase(); if (s.length < 2) return { ok: true, items: [] }; const a = await getPages(id), items = []; for (const pg of a) { const pos = String(pg.text || "").toLowerCase().indexOf(s); if (pos !== -1) { items.push({ page: pg.n, snippet: pg.text.slice(Math.max(0, pos - 40), pos + 80).replace(/\s+/g, " ") }); if (items.length >= 40) break; } } return { ok: true, items }; },
     async get_user_rank() { try { return { ok: true, data: JSON.parse(localStorage.getItem("metro_user_rank_v1") || "{}") }; } catch (e) { return { ok: true, data: {} }; } },
@@ -191,7 +330,10 @@
     async check_update() {
       try {
         const b = bundle();
-        const current = b.version || "2.0.19";
+        const current = b.version || "2.0.20";
+        if (isWebMode()) {
+          return { ok: true, available: false, current: current, latest: current, web: true, message: "Веб-версия iOS PWA" };
+        }
         const repo = b.repo || GITHUB_REPO_DEFAULT;
         const headers = { "Accept": "application/vnd.github+json", "User-Agent": "Metro81-717-Android" };
         if (GITHUB_TOKEN) headers["Authorization"] = "Bearer " + GITHUB_TOKEN;
@@ -351,7 +493,7 @@
       return { ok: true };
     },
     async report_js_error(m, st) {
-      const ver = bundle().version || "2.0.19";
+      const ver = bundle().version || "2.0.20";
       let clean = String(m || "");
       if (st) clean += "\n" + String(st);
       clean = clean.replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, "<USER>").trim().slice(0, 1200);
@@ -359,7 +501,7 @@
       const k = clean.slice(0, 120);
       if (SENT.has(k) || SENT.size >= 3) return { ok: true };
       SENT.add(k);
-      const msg = "[АВТО-ОШИБКА] Метро 81-717 v" + ver + "\nИсточник: JS\n---\n" + clean;
+      const msg = "[АВТО-ОШИБКА] Метро 81-717 v" + ver + "\nПлатформа: " + platformName() + "\nИсточник: JS\n---\n" + clean;
       await vkSend(msg);
       return { ok: true };
     },
@@ -382,6 +524,7 @@
         return { ok: false, message: "Подождите " + left + " с перед новой отправкой" };
       }
       const msg = "🚇 Новое обращение из «Метро 81-717» v2\n" +
+        "📱 Платформа: " + platformName() + "\n" +
         "📌 Категория: " + category + "\n" +
         "📍 Объект: " + object + "\n" +
         "📝 Описание:\n" + description + "\n" +

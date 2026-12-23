@@ -651,3 +651,5 @@
     }
   }
 }
+
+.toast-host { bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important; z-index: 99999 !important; }

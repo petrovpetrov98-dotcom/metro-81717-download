@@ -830,6 +830,10 @@
     if (!dot || !label) return;
     dot.className = "update-dot";
     if (!info) { label.textContent = "Обновления"; return; }
+    if (info && info.web) {
+      label.textContent = "iOS PWA · v" + (info.current || state.boot.app.version);
+      return;
+    }
     if (info.ok && info.available) {
       dot.classList.add("available");
       label.textContent = "Обновить до v" + info.latest;
@@ -841,6 +845,17 @@
     }
   }
 
+  function isWebMode() { return !(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApkUpdater); }
+  async function updateWebCache() {
+    toast("Проверяю обновление кэша Service Worker…");
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) await reg.update();
+      }
+    } catch (e) { }
+    setTimeout(function () { location.reload(); }, 700);
+  }
   async function checkUpdates(silent) {
     const btn = el("updateBtn");
     if (btn) btn.classList.add("busy");
@@ -1029,6 +1044,7 @@
       if (tab) { event.preventDefault(); closeTab(tab.dataset.tab); }
     });
     el("updateBtn").addEventListener("click", () => {
+      if (isWebMode()) { updateWebCache(); return; }
       if (state.update && state.update.ok && state.update.available) showUpdateModal(state.update);
       else checkUpdates(false);
     });

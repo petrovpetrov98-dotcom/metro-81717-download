@@ -1,18 +1,49 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+<!-- ANDROID_DIAG_HEAD -->
+<script>
+(function(){
+  try { localStorage.removeItem("metro_81717_state_v2"); } catch(e) {}
+  window.__androidErrList = [];
+  function showDiag(title, msg) {
+    window.__androidErrList.push(title + ": " + msg);
+    var box = document.getElementById("__androidDiagBox");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "__androidDiagBox";
+      box.style.cssText = "position:fixed;inset:50px 12px 70px 12px;z-index:999999;background:#1e1b4b;color:#fecaca;border:2px solid #ef4444;border-radius:12px;padding:14px;font:13px/1.45 monospace;overflow:auto;white-space:pre-wrap;word-break:break-word;";
+      (document.body || document.documentElement).appendChild(box);
+    }
+    box.textContent = "ОШИБКА ЗАПУСКА ANDROID:\n\n" + window.__androidErrList.join("\n---\n");
+    window.addEventListener("load", function () {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.report_js_error && window.__androidErrList.length) {
+          window.pywebview.api.report_js_error("[AUTO-ERROR Android]\n" + box.textContent.slice(0, 1500));
+        }
+      } catch (e) {}
+    });
+  window.addEventListener("error", function(ev) {
+    showDiag("JS Error", (ev.message || "") + " (" + (ev.filename || "") + ":" + (ev.lineno || "") + ")");
+  });
+  window.addEventListener("unhandledrejection", function(ev) {
+    var r = ev.reason;
+    showDiag("Promise Rejection", (r && r.stack) ? r.stack : String(r));
+  });
+  setTimeout(function() {
+    var v = document.getElementById("view");
+    if (v && !v.innerHTML.trim() && !window.__androidErrList.length) {
+      showDiag("Empty View", "bundle=" + !!window.__OFFLINE_BUNDLE__ + ", pywebview=" + !!(window.pywebview && window.pywebview.api) + ", MetroUI=" + JSON.stringify(window.MetroUI || null));
+    }
+  }, 2500);
+})();
+</script>
+<!-- /ANDROID_DIAG_HEAD -->
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#090d16">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="НОМЕРНОЙ">
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<title>Метро 81-717 · v2.0.19</title>
+<title>Метро 81-717 · v2.0.20</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="mobile_native.css">
 </head>
@@ -33,7 +64,7 @@
       <button class="btn ghost small" id="mobileQrBtn" title="Открыть справочник на телефоне по Wi-Fi (QR-код)">📱 На телефон</button>
     <button class="icon-btn" id="themeBtn" title="Сменить оформление" aria-label="Сменить оформление"></button>
       <span id="rankBadgeHost"></span>
-    <span class="version-pill" id="versionPill">v2.0.19</span>
+    <span class="version-pill" id="versionPill">v2.0.20</span>
       <button class="update-btn" id="updateBtn">
         <span class="update-dot" id="updateDot"></span>
         <span id="updateLabel">Обновления</span>
@@ -168,15 +199,5 @@
 <script src="books.js"></script>
 <script src="mobile_ux.js"></script>
 <script src="app.js"></script>
-<script src="pwa_offline.js"></script>
-<script>
-  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("./sw.js").catch(function (err) {
-        console.warn("SW registration failed:", err && err.message ? err.message : err);
-      });
-    });
-  }
-</script>
 </body>
 </html>
