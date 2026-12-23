@@ -2,19 +2,21 @@
 (function () {
   "use strict";
 
-  var VERSION = "2.0.19-ios1";
+  var VERSION = "2.0.19-ios2";
   var CORE_CACHE = "metro81717-core-" + VERSION;
   var DATA_CACHE = "metro81717-data-" + VERSION;
   var IMAGE_CACHE = "metro81717-img-" + VERSION;
 
-  // Лимит числа картинок в кэше (защита от переполнения квоты iOS Safari).
-  var IMAGE_MAX_ENTRIES = 450;
+  // Лимит числа картинок в кэше (в приложении 802 изображения).
+  var IMAGE_MAX_ENTRIES = 1000;
 
   // Оболочка интерфейса: без неё приложение не запустится офлайн.
   var CORE_ASSETS = [
     "./",
     "./index.html",
     "./manifest.json",
+    "./image_manifest.json",
+    "./pwa_offline.js",
     "./style.css",
     "./mobile_native.css",
     "./offline_bundle.js",
@@ -121,7 +123,7 @@
     return caches.open(IMAGE_CACHE).then(function (cache) {
       return cache.keys().then(function (keys) {
         if (keys.length >= IMAGE_MAX_ENTRIES) return null;
-        return cache.put(request, response.clone()).catch(function () {
+        return cache.put(request, response).catch(function () {
           return null;
         });
       });
@@ -160,6 +162,11 @@
     }
 
     var isImage = isImageRequest(url);
+    // Фоновая загрузка (pwa_offline.js) сама кладёт картинку в кэш.
+    var isPrefetch = false;
+    try {
+      isPrefetch = request.headers.get("X-Offline-Prefetch") === "1";
+    } catch (e) {}
 
     // Картинки: сначала кэш, потом сеть с мягким кэшированием.
     if (isImage) {
@@ -167,7 +174,7 @@
         caches.match(request).then(function (hit) {
           if (hit) return hit;
           return fetch(request).then(function (res) {
-            if (res && res.ok) cacheImage(request, res);
+            if (res && res.ok && !isPrefetch) cacheImage(request, res.clone());
             return res;
           });
         })
