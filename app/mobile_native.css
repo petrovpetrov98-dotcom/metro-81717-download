@@ -1,0 +1,653 @@
+/* === NATIVE MOBILE UX === */
+.mob-picker-btn, .mob-zoom, .rank-mini, .reader-mob-nav, .mob-ticket-nav, .mob-page-num, .mob-book-search-btn, .reader-spacer { display: none; }
+
+@media (max-width: 900px) {
+  * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+  html, body { height: 100dvh !important; max-width: 100vw !important; overflow: hidden !important; }
+  input, select, textarea { font-size: 16px !important; }
+
+  .app-shell { display: flex !important; flex-direction: column !important; height: 100dvh !important; overflow: hidden !important; }
+  .topbar {
+    padding: max(30px, env(safe-area-inset-top)) 10px 6px 10px !important;
+    gap: 6px !important; min-height: 44px !important;
+    justify-content: space-between !important; flex-shrink: 0 !important;
+  }
+  .brand { min-width: 0 !important; flex: 0 1 auto !important; }
+  .brand-text span, .brand-mark, #mobileQrBtn, .tabstrip, .statusbar, #updateLabel, .rank-pill { display: none !important; }
+  .brand-text strong { font-size: 15px !important; white-space: nowrap !important; }
+  .top-actions { gap: 6px !important; flex-wrap: nowrap !important; flex: 0 0 auto !important; }
+  #themeBtn { padding: 5px !important; width: 44px !important; height: 44px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; }
+  .version-pill { font-size: 11px !important; padding: 3px 8px !important; }
+  .update-btn { padding: 5px 8px !important; min-width: 44px !important; min-height: 44px !important; }
+
+  /* компактный бейдж звания и очков в шапке */
+  .rank-mini {
+    display: inline-flex !important; align-items: center !important; justify-content: center !important; gap: 4px !important;
+    min-width: 56px !important; height: 44px !important; padding: 0 8px !important;
+    border-radius: 12px !important; border: 1px solid rgba(251,191,36,.34) !important;
+    background: rgba(251,191,36,.12) !important; color: #fde68a !important;
+    font-size: 13px !important; font-weight: 700 !important; line-height: 1 !important;
+    cursor: pointer !important; flex: 0 0 auto !important;
+    transition: transform .12s ease, background-color .15s ease !important;
+  }
+  .rank-mini svg { width: 14px !important; height: 20px !important; flex: 0 0 auto !important; }
+  .rank-mini:active { transform: scale(.94) !important; background: rgba(251,191,36,.24) !important; }
+  body.light .rank-mini { background: rgba(217,119,6,.12) !important; color: #92400e !important; border-color: rgba(217,119,6,.35) !important; }
+
+  .app-shell > main, #main, .main {
+    flex: 1 1 0% !important; min-height: 0 !important; height: auto !important; max-height: none !important;
+    overflow-y: auto !important; overflow-x: hidden !important;
+    padding: 6px 8px 74px 8px !important; display: block !important;
+  }
+  #view { min-height: 0 !important; }
+  .view-inner { height: auto !important; max-height: none !important; padding: 0 !important; overflow: visible !important; }
+  #view.fixed {
+    height: 100% !important; overflow: hidden !important;
+    display: flex !important; flex-direction: column !important;
+  }
+  #view.fixed > .view-inner {
+    height: 100% !important; min-height: 0 !important; display: flex !important;
+    flex-direction: column !important; overflow: hidden !important;
+  }
+
+  #mainnav {
+    position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    height: 62px !important; z-index: 9999 !important; display: flex !important;
+    background: var(--panel) !important; border-top: 1px solid var(--line) !important;
+    padding: 4px 2px max(6px, env(safe-area-inset-bottom)) 2px !important;
+    box-shadow: 0 -6px 20px rgba(0,0,0,0.45) !important;
+  }
+  #mainnav .nav-btn {
+    flex: 1 1 0 !important; min-width: 0 !important;
+    display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important;
+    gap: 2px !important; font-size: 9px !important; font-weight: 600 !important;
+    padding: 3px 1px !important; border-radius: 8px !important;
+  }
+  #mainnav .nav-btn svg { width: 20px !important; height: 20px !important; }
+
+  /* ---------- compact one-line pickers (accordion / dropdown) ---------- */
+  .mob-picker-btn {
+    display: flex !important; align-items: center !important; gap: 8px !important;
+    width: 100% !important; min-height: 46px !important; padding: 8px 14px !important;
+    border: 1px solid var(--line) !important; border-radius: 12px !important;
+    background: var(--panel) !important; color: var(--text) !important;
+    font-size: 14px !important; font-weight: 600 !important; text-align: left !important;
+    flex: 0 0 auto !important;
+  }
+  .mob-picker-btn .mpb-label { color: var(--muted); font-weight: 500; font-size: 12px; flex: 0 0 auto; }
+  .mob-picker-btn b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .mob-picker-btn .mpb-arrow { flex: 0 0 auto; color: var(--accent); font-size: 14px; }
+
+  /* кнопки масштаба на телефоне скрыты: зум и сброс — жестами */
+  .mob-zoom, .viewer-tools, .zoom-group,
+  #bookZoomIn, #bookZoomOut, #bookRotateBtn { display: none !important; }
+  .mob-zoom {
+    display: none !important; flex-direction: column !important; gap: 8px !important;
+    position: absolute !important; right: 10px !important; bottom: 12px !important; z-index: 45 !important;
+  }
+  .mob-zoom button {
+    display: grid !important; place-items: center !important;
+    width: 48px !important; height: 48px !important; padding: 0 !important;
+    border: 1px solid var(--line-strong) !important; border-radius: 50% !important;
+    background: rgba(9, 15, 30, 0.82) !important; color: var(--text) !important;
+    font-size: 22px !important; font-weight: 600 !important; line-height: 1 !important;
+    backdrop-filter: blur(10px) !important;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.35) !important;
+  }
+  .mob-zoom button[data-mz="reset"] {
+    width: 48px !important; height: 36px !important; border-radius: 18px !important;
+    font-size: 10.5px !important; letter-spacing: 0.2px !important;
+  }
+  body.light .mob-zoom button { background: rgba(255, 255, 255, 0.9) !important; }
+
+  /* ---------- books / schemes / stations: single-column fixed layout ---------- */
+  .page-head { margin-bottom: 8px !important; gap: 6px !important; align-items: center !important; }
+  .page-head h1 { font-size: 19px !important; margin: 0 !important; }
+  .page-head p { display: none !important; }
+  .page-head .seg { width: 100% !important; overflow-x: auto !important; flex-wrap: nowrap !important; }
+
+  /* ---------- books ---------- */
+  /* максимальная площадь под чтение: без отступов и карточек */
+  #main.mob-books-open { padding: 0 0 68px 0 !important; }
+  #main.mob-books-open .view-inner { padding: 0 !important; }
+  .book-reader {
+    display: flex !important; flex-direction: column !important; gap: 0 !important;
+    flex: 1 1 auto !important; height: auto !important; min-height: 0 !important;
+    overflow: visible !important; position: relative !important;
+  }
+  .reader-side {
+    display: none !important; position: absolute !important; top: 42px !important; left: 0 !important; right: 0 !important;
+    width: 100% !important; max-width: 100% !important; max-height: 72dvh !important; height: auto !important;
+    overflow-y: auto !important; padding: 10px !important; z-index: 60 !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
+  }
+  .reader-side.mob-open { display: flex !important; }
+  .book-picker { display: flex !important; flex-direction: column !important; max-height: none !important; overflow: visible !important; gap: 4px !important; padding: 4px 0 6px !important; }
+  .book-pick { flex: 0 0 auto !important; padding: 10px 12px !important; min-height: 46px !important; }
+  .toc-list { max-height: 42dvh !important; overflow-y: auto !important; flex: none !important; }
+  .toc-item { padding: 11px 10px !important; font-size: 14px !important; min-height: 44px !important; }
+
+  .reader-main {
+    position: relative !important; display: flex !important; flex-direction: column !important;
+    flex: 1 1 auto !important; min-height: 0 !important; width: 100% !important;
+    height: auto !important; overflow: hidden !important; padding: 0 !important;
+    border: 0 !important; border-radius: 0 !important; background: transparent !important;
+    box-shadow: none !important;
+  }
+  /* одна тонкая полоска управления учебником (<= 40px) */
+  .reader-toolbar {
+    display: flex !important; flex-wrap: nowrap !important; align-items: center !important;
+    gap: 4px !important; padding: 2px 6px !important;
+    height: 40px !important; min-height: 40px !important; max-height: 40px !important;
+    flex: 0 0 auto !important; overflow: visible !important; position: relative !important;
+    border-bottom: 1px solid var(--line) !important;
+  }
+  .reader-toolbar #pagePrev, .reader-toolbar #pageNext, .reader-toolbar #pageInput,
+  .reader-toolbar .page-input, .reader-toolbar #readerTitle, .reader-toolbar > span.tiny,
+  .reader-toolbar .reader-progress-wrap, .reader-toolbar .reader-spacer {
+    display: none !important;
+  }
+  .reader-toolbar .mob-book-picker {
+    flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
+    height: 34px !important; min-height: 34px !important; padding: 0 8px !important;
+    border-radius: 9px !important; gap: 4px !important; font-size: 12px !important;
+  }
+  .reader-toolbar .mob-book-picker .mpb-label { display: none !important; }
+  .reader-toolbar .mob-book-picker b { font-size: 12px !important; }
+  .reader-toolbar .mob-book-picker .mpb-arrow { font-size: 11px !important; }
+  .reader-toolbar .mob-page-num {
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    flex: 0 0 auto !important; min-width: 40px !important; padding: 0 2px !important;
+    font-size: 12px !important; font-weight: 600 !important; color: var(--text) !important;
+    white-space: nowrap !important; font-variant-numeric: tabular-nums !important;
+  }
+  .reader-toolbar .mob-book-search-btn {
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    flex: 0 0 auto !important; width: 34px !important; min-width: 34px !important;
+    height: 34px !important; min-height: 34px !important; padding: 0 !important;
+    border-radius: 9px !important;
+  }
+  .reader-toolbar .mob-book-search-btn svg { width: 17px !important; height: 17px !important; }
+  .reader-toolbar .search-box {
+    display: none !important; position: absolute !important;
+    top: 42px !important; left: 6px !important; right: 6px !important;
+    width: auto !important; max-width: none !important; flex: none !important;
+    z-index: 70 !important; padding: 0 !important; margin: 0 !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 12px !important; box-shadow: 0 10px 24px rgba(0,0,0,.45) !important;
+  }
+  .book-reader.mob-search-open .reader-toolbar .search-box { display: flex !important; }
+  .reader-toolbar .search-box input { min-height: 44px !important; height: 44px !important; }
+  .book-reader.mob-search-open .reader-toolbar { overflow: visible !important; }
+  .reader-toolbar #bookZoomOut, .reader-toolbar #bookZoomIn, .reader-toolbar #bookRotateBtn { display: none !important; }
+  .reader-toolbar #bookTextBtn { margin-left: auto !important; }
+  .reader-stage {
+    position: relative !important; flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
+    padding: 0 !important; overflow-y: auto !important; overflow-x: hidden !important; display: flex !important;
+    justify-content: center !important; align-items: flex-start !important;
+    touch-action: pan-y !important; -webkit-overflow-scrolling: touch !important;
+    background: transparent !important;
+  }
+  .reader-page {
+    display: block !important; width: 100% !important; min-width: 0 !important; min-height: 0 !important;
+    margin: 0 !important; padding: 0 !important; will-change: transform;
+  }
+  .reader-page img {
+    max-width: 100% !important; max-height: none !important; height: auto !important;
+    margin: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    background: transparent !important; touch-action: pan-y !important;
+  }
+  .reader-page.zoomed img { max-width: none !important; touch-action: none !important; }
+  .reader-search-results {
+    display: none !important; position: absolute !important; top: 90px !important; left: 6px !important; right: 6px !important;
+    max-height: 44dvh !important; z-index: 69 !important; overflow-y: auto !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 12px !important; box-shadow: 0 12px 28px rgba(0,0,0,.5) !important;
+  }
+  .book-reader.mob-search-open .reader-search-results { display: block !important; }
+
+  /* ---------- читалка: переключатель Текст/Скан и размер шрифта ---------- */
+  .reader-mode-switch { display: inline-flex !important; gap: 2px !important; flex: 0 0 auto !important; }
+  .reader-mode-switch .btn, #bookFontMinus, #bookFontPlus {
+    height: 34px !important; min-height: 34px !important; padding: 0 7px !important;
+    font-size: 12px !important; border-radius: 9px !important; flex: 0 0 auto !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  }
+  #bookFontMinus, #bookFontPlus { min-width: 32px !important; padding: 0 5px !important; }
+  .reader-mode-switch .btn.active,
+  #bookModeText.active,
+  #bookModeScan.active {
+    background: var(--accent) !important; color: #04121a !important; -webkit-text-fill-color: #04121a !important;
+    border-color: var(--accent) !important; font-weight: 700 !important;
+  }
+  body.light .reader-mode-switch .btn.active,
+  body.light #bookModeText.active,
+  body.light #bookModeScan.active { color: #04121a !important; -webkit-text-fill-color: #04121a !important; }
+  .reader-text,
+  #readerText {
+    max-height: none !important; flex: 1 1 auto !important; min-height: 0 !important;
+    overflow-y: auto !important; overflow-x: hidden !important;
+    white-space: pre-wrap !important; word-break: break-word !important; overflow-wrap: anywhere !important;
+    font-size: var(--reader-font-size, 17.5px) !important; line-height: 1.6 !important;
+    padding: 12px 14px !important; margin: 0 !important;
+    border-top: 0 !important; border-radius: 0 !important;
+    color: var(--text) !important; background: transparent !important; text-align: left !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .reader-text.hidden, #readerText.hidden { display: none !important; }
+  #readerStage.reader-text-mode { display: none !important; }
+  .book-open-scan { align-self: center !important; margin: 8px 0 6px !important; min-height: 44px !important; padding: 8px 18px !important; font-size: 14px !important; }
+  .book-open-scan.hidden { display: none !important; }
+
+  /* ---------- schemes ---------- */
+  .schemes-layout {
+    display: flex !important; flex-direction: column !important; gap: 6px !important;
+    flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
+    overflow: visible !important; position: relative !important;
+  }
+  .schemes-layout > .mob-picker-btn { position: relative; z-index: 5; }
+  .pane, .info-pane {
+    display: none !important; position: absolute !important; top: 56px !important; left: 0 !important; right: 0 !important;
+    width: 100% !important; max-width: 100% !important; height: auto !important; max-height: 68dvh !important;
+    overflow-y: auto !important; padding: 10px !important; z-index: 70 !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
+  }
+  .pane.mob-open, .info-pane.mob-open { display: flex !important; flex-direction: column !important; }
+  .info-pane.mob-open { display: block !important; }
+  .mode-list { max-height: 58dvh !important; overflow-y: auto !important; flex: none !important; padding: 4px !important; }
+  .mode-btn { padding: 12px 12px !important; min-height: 52px !important; margin-bottom: 6px !important; }
+  .mode-btn strong { font-size: 14px !important; }
+  .mode-btn span { font-size: 12px !important; }
+  .viewer {
+    position: relative !important; flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
+    width: 100% !important; border-radius: 14px !important;
+  }
+  .viewer-stage { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; touch-action: none !important; }
+  .viewer-hint { display: none !important; }
+  .viewer-tools {
+    position: absolute !important; top: auto !important; right: 10px !important; bottom: 12px !important;
+    flex-direction: column !important; gap: 6px !important; padding: 5px !important; z-index: 20 !important;
+  }
+  .viewer-tools button { width: 42px !important; height: 42px !important; }
+  .viewer-tools .zoom-label { min-width: 42px !important; padding: 2px 0 !important; font-size: 10.5px !important; }
+
+  /* ---------- stations ---------- */
+  .stations-view { display: flex !important; flex-direction: column !important; flex: 1 1 auto !important; min-height: 0 !important; position: relative !important; }
+  .station-bar {
+    display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 6px !important;
+    position: relative !important; flex: 0 0 auto !important; padding: 0 0 2px 0 !important;
+  }
+  .station-bar > .mob-picker-btn { flex: 1 1 160px !important; width: auto !important; }
+  .line-switch {
+    display: none !important; position: absolute !important; top: calc(100% + 6px) !important; left: 0 !important; right: 0 !important;
+    flex-wrap: wrap !important; gap: 6px !important; padding: 10px !important; z-index: 80 !important;
+    max-height: 60dvh !important; overflow-y: auto !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
+  }
+  .line-switch.mob-open { display: flex !important; }
+  .line-btn { min-height: 44px !important; padding: 8px 12px !important; }
+  .zoom-group { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; align-items: center !important; }
+  .zoom-ind { display: none !important; }
+  .tool-btn, .tool-btn.wide, #stationFullBtn { min-height: 40px !important; padding: 6px 12px !important; }
+  .station-body {
+    display: flex !important; flex-direction: column !important; flex: 1 1 auto !important;
+    min-height: 0 !important; overflow: hidden !important; position: relative !important; gap: 6px !important;
+  }
+  .station-viewer { flex: 1 1 auto !important; min-height: 0 !important; width: 100% !important; }
+  .station-bottom {
+    flex: 0 0 auto !important; padding: 0 !important; margin: 0 !important;
+    position: relative !important; display: flex !important; flex-direction: column !important; gap: 6px !important;
+    border: 0 !important; background: transparent !important;
+  }
+  .station-bottom-head { display: none !important; }
+  .tra-row {
+    display: none !important; position: absolute !important; bottom: calc(100% + 6px) !important; left: 0 !important; right: 0 !important;
+    grid-template-columns: 1fr 1fr !important; gap: 6px !important; padding: 10px !important;
+    max-height: 55dvh !important; overflow-y: auto !important; z-index: 75 !important;
+    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
+    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
+  }
+  .station-bottom.mob-open .tra-row { display: grid !important; }
+  .tra-btn { min-height: 44px !important; padding: 8px 10px !important; font-size: 13px !important; text-align: left !important; }
+  .station-signals {
+    display: none !important; position: absolute !important; inset: 0 !important; z-index: 30 !important;
+    width: 100% !important; max-width: 100% !important; height: 100% !important; max-height: none !important;
+    overflow-y: auto !important; margin: 0 !important; padding: 10px !important;
+    background: var(--panel) !important; border-radius: 14px !important;
+  }
+  .station-signals.mob-open { display: block !important; }
+  .station-signals-head { flex-wrap: wrap !important; gap: 8px !important; }
+  .station-signals-body { overflow-x: auto !important; }
+  .signal-table { min-width: 560px !important; }
+
+  /* ---------- search ---------- */
+  .search-center { max-width: 100% !important; }
+  .search-hero { padding: 16px 14px !important; border-radius: 16px !important; margin-bottom: 10px !important; }
+  .search-hero h1 { font-size: 22px !important; }
+  .search-hero p { font-size: 12.5px !important; margin-bottom: 12px !important; }
+  .search-big { position: relative !important; display: flex !important; align-items: center !important; max-width: none !important; width: 100% !important; }
+  .search-big svg {
+    position: absolute !important; left: 16px !important; top: 50% !important; transform: translateY(-50%) !important;
+    width: 20px !important; height: 20px !important; pointer-events: none !important; z-index: 2 !important;
+  }
+  .search-big input, .search-box input, input[type="search"] {
+    width: 100% !important; min-height: 52px !important; height: 52px !important;
+    padding: 0 16px 0 50px !important; border-radius: 14px !important; font-size: 16px !important;
+  }
+  .search-box { position: relative !important; display: flex !important; align-items: center !important; width: 100% !important; }
+  .search-box svg { left: 14px !important; top: 50% !important; transform: translateY(-50%) !important; width: 18px !important; height: 18px !important; z-index: 2 !important; }
+  .search-box input { min-height: 48px !important; height: 48px !important; padding: 0 42px 0 44px !important; }
+  .search-box .clear-input { right: 6px !important; top: 50% !important; transform: translateY(-50%) !important; width: 34px !important; height: 34px !important; }
+  .search-big kbd { display: none !important; }
+  .search-filters { margin-bottom: 12px !important; flex-wrap: nowrap !important; overflow-x: auto !important; }
+  .search-filters button, .seg button { flex: 0 0 auto !important; min-height: 40px !important; padding: 8px 12px !important; font-size: 13px !important; }
+  .search-meta { margin: 10px 0 !important; gap: 8px !important; }
+  .search-hints, .books-grid, .cards-grid, .tickets-classes, .tickets-grid, .class-grid {
+    display: grid !important; grid-template-columns: 1fr !important; gap: 10px !important;
+  }
+  .hint-card { padding: 16px !important; }
+  .hint-card strong { font-size: 15px !important; }
+  .hint-card span { font-size: 13px !important; }
+  .hint-card button { min-height: 42px !important; padding: 6px 14px !important; }
+  .result-group { margin-bottom: 16px !important; }
+  .result-group h3 { font-size: 12px !important; margin-bottom: 10px !important; }
+  .result {
+    padding: 14px 16px !important; gap: 12px !important; margin-bottom: 10px !important;
+    border-radius: 14px !important; align-items: flex-start !important; min-height: 68px !important;
+  }
+  .result .r-icon { width: 42px !important; height: 42px !important; border-radius: 12px !important; flex: 0 0 auto !important; }
+  .result .r-main { flex: 1 1 auto !important; min-width: 0 !important; }
+  .result .r-title { font-size: 16px !important; line-height: 1.3 !important; margin-bottom: 4px !important; }
+  .result .r-sub { font-size: 13px !important; line-height: 1.35 !important; margin-bottom: 5px !important; }
+  .result .r-snippet { font-size: 13.5px !important; line-height: 1.5 !important; }
+
+  /* ---------- tickets / class tests: thumb-friendly cards ---------- */
+  .tickets-view { max-width: 100% !important; }
+  .tickets-head h1, .tests-head h1 { font-size: 21px !important; }
+  .tickets-head p, .tests-head p { font-size: 12.5px !important; }
+  .class-tabs { flex-wrap: nowrap !important; overflow-x: auto !important; gap: 6px !important; padding-bottom: 4px !important; }
+  .class-tab { flex: 0 0 auto !important; min-height: 44px !important; padding: 8px 14px !important; font-size: 13px !important; }
+  .ticket-search-row { margin-bottom: 12px !important; }
+  .ticket-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 10px !important; }
+  .ticket-card {
+    padding: 16px !important; min-height: 56px !important; border-radius: 14px !important;
+    font-size: 15px !important; line-height: 1.4 !important;
+  }
+  .ticket-card .tc-preview { font-size: 13.5px !important; line-height: 1.45 !important; }
+  .ticket-card strong { font-size: 16px !important; }
+  .ticket-sticky {
+    position: sticky !important; top: -6px !important; z-index: 40 !important;
+    margin: -6px -8px 8px -8px !important; padding: 6px 8px !important;
+    background: var(--bg) !important; border-bottom: 1px solid var(--line) !important;
+  }
+  .ticket-sticky-inner { gap: 6px !important; flex-wrap: wrap !important; }
+  .ticket-open-title { font-size: 13px !important; flex: 1 1 auto !important; min-width: 0 !important; }
+  .ticket-anchors { flex-wrap: nowrap !important; overflow-x: auto !important; max-width: 100% !important; gap: 6px !important; padding: 2px 0 !important; }
+  .ticket-anchor { width: 34px !important; height: 34px !important; font-size: 13px !important; flex: 0 0 auto !important; }
+  .ticket-controls { flex-wrap: wrap !important; gap: 6px !important; }
+  .ticket-font-btn, .ticket-eye-btn { min-height: 38px !important; padding: 6px 10px !important; }
+  .ticket-questions { max-width: 100% !important; width: 100% !important; overflow: visible !important; }
+  .ticket-qcard {
+    margin-bottom: 12px !important; border-radius: 16px !important;
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+    height: auto !important; overflow: visible !important; box-sizing: border-box !important;
+  }
+  .tq-head { padding: 14px 12px 10px !important; gap: 10px !important; align-items: flex-start !important; min-width: 0 !important; }
+  .tq-num { width: 30px !important; height: 30px !important; font-size: 14px !important; }
+  .tq-title {
+    font-size: calc(17px * var(--ticket-scale, 1)) !important; line-height: 1.4 !important;
+    min-width: 0 !important; white-space: normal !important;
+    word-break: break-word !important; overflow-wrap: anywhere !important;
+  }
+  .tq-reveal { padding: 10px 14px 16px !important; font-size: 13px !important; }
+  .tq-answer {
+    margin: 8px 10px 12px !important; padding: 12px !important; border-radius: 12px !important;
+    min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important;
+  }
+  .tq-answer p {
+    font-size: calc(15.5px * var(--ticket-scale, 1)) !important; line-height: 1.5 !important;
+    white-space: pre-wrap !important; word-break: break-word !important; overflow-wrap: anywhere !important;
+  }
+  .tq-answer .signal-table { font-size: 13px !important; min-width: 0 !important; width: 100% !important; display: block !important; overflow-x: auto !important; }
+
+  /* ---------- tests ---------- */
+  .tests-wrap { max-width: 100% !important; }
+  .tests-toolbar { flex-direction: column !important; align-items: stretch !important; gap: 8px !important; margin-bottom: 10px !important; }
+  .tests-toolbar .test-class-tabs { width: 100% !important; overflow-x: auto !important; flex-wrap: nowrap !important; }
+  .tests-toolbar-actions { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; }
+  .tests-toolbar-actions .btn { min-height: 42px !important; padding: 8px 12px !important; font-size: 13px !important; }
+  .test-card-modern { flex-direction: column !important; align-items: stretch !important; gap: 10px !important; padding: 14px !important; }
+  .test-card-actions { display: flex !important; gap: 8px !important; flex-wrap: wrap !important; }
+  .test-card-actions .btn { flex: 1 1 auto !important; min-height: 46px !important; }
+  .test-take-view {
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+    margin: 0 !important; overflow: visible !important; box-sizing: border-box !important;
+  }
+  .test-take-header {
+    gap: 6px !important; margin-bottom: 4px !important; flex-wrap: nowrap !important;
+    align-items: center !important; min-height: 0 !important;
+  }
+  .test-take-header .btn { min-height: 34px !important; padding: 4px 8px !important; font-size: 12px !important; flex: 0 0 auto !important; }
+  .test-progress { font-size: 12px !important; white-space: nowrap !important; }
+  .test-timer { font-size: 11.5px !important; white-space: nowrap !important; }
+  .test-timer .test-errors { font-size: 11px !important; }
+  .test-pills {
+    display: flex !important; gap: 4px !important; overflow-x: auto !important;
+    overflow-y: hidden !important; padding: 0 0 4px 0 !important; margin: 0 0 4px 0 !important;
+    flex-wrap: nowrap !important; max-height: 34px !important; scrollbar-width: none !important;
+  }
+  .test-pills::-webkit-scrollbar { display: none !important; }
+  .test-pill { flex: 0 0 auto !important; min-width: 30px !important; width: 30px !important; height: 30px !important; font-size: 11.5px !important; padding: 0 !important; border-radius: 8px !important; }
+  .test-question-card, .test-setup-card, .test-result-card {
+    margin: 4px 0 0 0 !important; padding: 12px 12px 14px 12px !important; gap: 10px !important;
+    border-radius: 14px !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+    height: auto !important; overflow: visible !important; box-sizing: border-box !important;
+  }
+  .test-q-num { font-size: 12px !important; margin: 0 !important; }
+  .test-q-title {
+    font-size: 17.5px !important; line-height: 1.32 !important; margin: 0 !important;
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+    white-space: normal !important; word-break: break-word !important; overflow-wrap: anywhere !important;
+  }
+  .test-options-list {
+    display: flex !important; flex-direction: column !important; align-items: stretch !important;
+    gap: 8px !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+  }
+  .test-option, .test-opt, .option-btn {
+    display: flex !important; flex-direction: column !important; align-items: flex-start !important;
+    justify-content: center !important; gap: 3px !important;
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box !important;
+    white-space: normal !important; word-break: break-word !important; overflow-wrap: anywhere !important;
+    height: auto !important; min-height: 48px !important; padding: 12px 14px !important;
+    font-size: 14.5px !important; line-height: 1.38 !important; text-align: left !important;
+    border-radius: 12px !important; margin: 0 !important;
+  }
+  .test-option-badge {
+    margin-left: 0 !important; font-size: 11.5px !important; white-space: normal !important;
+    word-break: break-word !important; overflow-wrap: anywhere !important;
+  }
+  .test-next-btn { width: 100% !important; min-height: 48px !important; font-size: 15px !important; margin-top: 0 !important; align-self: stretch !important; }
+  .test-setup-card .setup-row { margin-bottom: 8px !important; }
+  .test-setup-card select { min-height: 48px !important; font-size: 16px !important; }
+  .test-setup-card .mode-btns { display: flex !important; flex-direction: column !important; gap: 8px !important; }
+  .test-setup-card .mode-btn { min-height: 52px !important; }
+  .test-setup-card .setup-actions .btn.primary { width: 100% !important; min-height: 54px !important; font-size: 16px !important; align-self: stretch !important; }
+  .test-score { font-size: 26px !important; }
+  .test-result-card .setup-actions { display: flex !important; flex-direction: column !important; gap: 8px !important; }
+  .test-result-card .setup-actions .btn { width: 100% !important; min-height: 50px !important; }
+
+  /* ---------- feedback ---------- */
+  .feedback-layout {
+    display: flex !important; flex-direction: column !important; gap: 10px !important;
+    height: auto !important; max-height: none !important; overflow: visible !important;
+    max-width: 100% !important; margin: 0 !important;
+  }
+  .form-card { padding: 16px 14px !important; width: 100% !important; }
+  .form-row { margin-bottom: 14px !important; }
+  .form-row input, .form-row select, .form-row textarea {
+    width: 100% !important; max-width: 100% !important; min-height: 48px !important;
+    padding: 10px 14px !important; font-size: 16px !important;
+  }
+  .form-row textarea { min-height: 140px !important; }
+  .form-foot { flex-direction: column !important; align-items: stretch !important; gap: 8px !important; }
+  .form-foot .counter { align-self: flex-end !important; }
+  #fbSend { width: 100% !important; min-height: 54px !important; font-size: 16px !important; justify-content: center !important; }
+  .form-status { font-size: 13.5px !important; word-break: break-word !important; margin-top: 12px !important; }
+  .side-note { display: none !important; width: 100% !important; padding: 14px !important; }
+  .side-note.mob-open { display: block !important; }
+
+  /* ---------- этап 2: звания, читалка, схемы, билеты, тесты ---------- */
+  /* модальное окно званий на телефоне */
+  .rank-modal-overlay { padding: 10px !important; align-items: center !important; z-index: 10000 !important; }
+  .rank-modal {
+    max-width: 100% !important; width: 100% !important; max-height: 88dvh !important;
+    padding: 14px 12px calc(14px + env(safe-area-inset-bottom)) 12px !important; border-radius: 16px !important;
+    display: flex !important; flex-direction: column !important;
+  }
+  .rank-modal-head { align-items: flex-start !important; gap: 8px !important; flex-wrap: nowrap !important; }
+  .rank-modal-head h3 { font-size: 16px !important; line-height: 1.25 !important; word-break: break-word !important; }
+  #closeRankModal { min-width: 44px !important; min-height: 44px !important; font-size: 18px !important; flex: 0 0 auto !important; }
+  .rank-modal .rank-stats { justify-content: flex-start !important; gap: 6px 12px !important; font-size: 12.5px !important; line-height: 1.4 !important; }
+  .rank-row { min-height: 52px !important; padding: 8px 10px !important; gap: 10px !important; }
+  .rank-row strong { font-size: 14px !important; line-height: 1.25 !important; }
+
+  /* нижняя панель листания на телефоне скрыта: листаем свайпом */
+  .reader-mob-nav { display: none !important; }
+  .reader-mob-nav .btn {
+    flex: 1 1 0% !important; min-height: 50px !important; padding: 8px 10px !important;
+    font-size: 15px !important; font-weight: 600 !important; border-radius: 12px !important;
+    justify-content: center !important;
+  }
+  .reader-mob-nav .mob-page-label {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    flex: 0 0 auto !important; min-width: 86px !important; padding: 0 4px !important;
+    font-size: 13px !important; font-weight: 600 !important; color: var(--muted) !important;
+    white-space: nowrap !important;
+  }
+  /* в режиме текста нижняя панель тоже видна — читалка растягивается */
+  .reader-main { padding-bottom: 0 !important; }
+
+  /* схемы: панель «Что происходит / Путь тока» ниже кнопок выбора режима */
+  .pane, .info-pane { top: 102px !important; max-height: 64dvh !important; }
+  .info-pane.mob-open { display: block !important; padding: 12px 12px 16px 12px !important; }
+  .info-pane .info-head h2 { font-size: 17px !important; line-height: 1.3 !important; margin: 0 0 4px 0 !important; }
+  .info-pane .info-head p { font-size: 13px !important; line-height: 1.4 !important; }
+  .info-pane .info-tools { gap: 6px !important; margin: 8px 0 !important; }
+  .info-pane .info-tools .btn { min-height: 44px !important; padding: 6px 12px !important; font-size: 13px !important; }
+  .info-pane .chip-row { gap: 6px !important; margin: 8px 0 10px 0 !important; }
+  .info-pane .app-chip, #apparatusChips .app-chip {
+    min-height: 44px !important; padding: 8px 12px !important; font-size: 13.5px !important;
+    border-radius: 10px !important; display: inline-flex !important; align-items: center !important;
+    transition: transform .12s ease, background-color .15s ease !important;
+  }
+  .info-pane .app-chip:active { transform: scale(.95) !important; }
+  .info-pane .text-block h3 { font-size: 14px !important; margin: 10px 0 6px 0 !important; }
+  .info-pane .summary-text, .info-pane #summaryText {
+    font-size: 15px !important; line-height: 1.55 !important;
+  }
+  .info-pane .steps { gap: 8px !important; }
+  .info-pane .step {
+    display: flex !important; gap: 10px !important; align-items: flex-start !important;
+    font-size: 15px !important; line-height: 1.5 !important;
+    padding: 10px 10px 10px 8px !important; border-radius: 10px !important;
+    background: rgba(148,163,184,.07) !important;
+  }
+  .info-pane .step.hidden-step { min-height: 48px !important; cursor: pointer !important; }
+  .info-pane .step-n {
+    flex: 0 0 auto !important; width: 26px !important; height: 26px !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    border-radius: 8px !important; font-size: 12.5px !important; font-weight: 700 !important;
+  }
+  .info-pane .tok { padding: 2px 3px !important; border-radius: 5px !important; }
+  .info-pane .expand-btn { min-height: 44px !important; width: 100% !important; margin-top: 6px !important; }
+
+  /* станции: читаемая таблица светофоров и крупные кнопки */
+  .station-bar .tool-btn, .station-bar .tool-btn.wide, .station-bar #stationFullBtn { min-height: 44px !important; padding: 6px 12px !important; font-size: 13px !important; }
+  .station-signals { padding: 10px 10px calc(12px + env(safe-area-inset-bottom)) 10px !important; }
+  .station-signals-head { margin-bottom: 8px !important; }
+  .station-signals-head h3 { font-size: 16px !important; line-height: 1.3 !important; margin: 0 0 2px 0 !important; }
+  .station-signals-tools { width: 100% !important; display: flex !important; gap: 6px !important; }
+  .station-signals-tools .btn { flex: 1 1 auto !important; min-height: 44px !important; padding: 6px 10px !important; font-size: 13px !important; justify-content: center !important; }
+  .station-signals-body { overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }
+  .signal-table { min-width: 520px !important; font-size: 13px !important; }
+  .signal-table th, .signal-table td { padding: 9px 8px !important; line-height: 1.35 !important; }
+  .signal-table thead th { position: sticky !important; top: 0 !important; z-index: 2 !important; background: var(--panel) !important; }
+
+  /* билеты: листание вопросов под большой палец */
+  .ticket-open-view { padding-bottom: 76px !important; }
+  .ticket-anchor { width: 44px !important; height: 44px !important; min-width: 44px !important; font-size: 14px !important; border-radius: 12px !important; }
+  .ticket-font-btn, .ticket-eye-btn { min-height: 44px !important; padding: 8px 12px !important; font-size: 13px !important; border-radius: 10px !important; }
+  .mob-ticket-nav {
+    display: flex !important; align-items: stretch !important; gap: 8px !important;
+    position: fixed !important; left: 8px !important; right: 8px !important;
+    bottom: calc(68px + env(safe-area-inset-bottom)) !important; z-index: 9998 !important;
+    padding: 6px !important; border-radius: 16px !important;
+    background: rgba(11,18,32,.94) !important; border: 1px solid var(--line-strong) !important;
+    box-shadow: 0 10px 28px rgba(0,0,0,.55) !important;
+    backdrop-filter: blur(10px) !important;
+  }
+  body.light .mob-ticket-nav { background: rgba(255,255,255,.95) !important; }
+  .mob-ticket-nav .btn {
+    min-height: 48px !important; padding: 8px 12px !important; border-radius: 12px !important;
+    font-size: 14px !important; font-weight: 600 !important; justify-content: center !important;
+    flex: 0 0 auto !important; transition: transform .12s ease !important;
+  }
+  .mob-ticket-nav .btn:active { transform: scale(.96) !important; }
+  .mob-ticket-nav #mobTicketNext { flex: 1 1 auto !important; min-width: 0 !important; font-size: 15px !important; }
+  .mob-ticket-nav .btn:disabled { opacity: .4 !important; }
+  .mob-ticket-pos {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    flex: 0 0 auto !important; min-width: 54px !important; font-size: 12.5px !important;
+    font-weight: 600 !important; color: var(--muted) !important; white-space: nowrap !important;
+  }
+
+  /* тесты: крупная кнопка «Следующий вопрос →» внизу экрана */
+  .test-take-view { padding-bottom: 82px !important; }
+  .test-take-header .btn { min-height: 44px !important; padding: 6px 10px !important; font-size: 13px !important; }
+  .test-pills {
+    max-height: none !important; padding: 2px 0 6px 0 !important; gap: 6px !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .test-pill { min-width: 44px !important; width: 44px !important; height: 44px !important; font-size: 13px !important; border-radius: 12px !important; }
+  .test-timer { font-size: 12.5px !important; font-variant-numeric: tabular-nums !important; }
+  .test-next-btn {
+    position: fixed !important; left: 8px !important; right: 8px !important;
+    bottom: calc(68px + env(safe-area-inset-bottom)) !important; z-index: 9998 !important;
+    width: auto !important; min-height: 56px !important; padding: 10px 16px !important;
+    font-size: 16px !important; font-weight: 700 !important; border-radius: 16px !important;
+    box-shadow: 0 10px 28px rgba(0,0,0,.55) !important;
+    transition: transform .12s ease !important;
+  }
+  .test-next-btn:active { transform: scale(.97) !important; }
+  .test-option:active { transform: scale(.985) !important; }
+
+  /* ---------- мелкие кликабельные зоны и тактильный отклик ---------- */
+  .search-filters button, .seg button { min-height: 44px !important; }
+  .hint-card button { min-height: 44px !important; }
+  .reader-mode-switch .btn, #bookFontMinus, #bookFontPlus { height: 34px !important; min-height: 34px !important; padding: 0 7px !important; font-size: 12px !important; }
+  .reader-toolbar .page-input { height: 44px !important; width: 54px !important; font-size: 16px !important; }
+  .reader-toolbar .search-box input { min-height: 44px !important; }
+  .reader-toolbar #pagePrev, .reader-toolbar #pageNext { min-width: 44px !important; min-height: 44px !important; padding: 0 !important; }
+  .viewer-tools button { width: 44px !important; height: 44px !important; }
+
+  #mainnav .nav-btn, .btn, .mode-btn, .ticket-card, .result, .hint-card button,
+  .toc-item, .book-pick, .tra-btn, .line-btn, .test-option, .test-pill {
+    transition: transform .12s ease, background-color .15s ease, border-color .15s ease !important;
+    will-change: transform;
+  }
+  .btn:active, #mainnav .nav-btn:active, .ticket-card:active, .result:active,
+  .mode-btn:active, .toc-item:active, .tra-btn:active, .line-btn:active, .test-pill:active {
+    transform: scale(.97) !important;
+  }
+  #mainnav .nav-btn.active { background: rgba(79,209,197,.12) !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn, #mainnav .nav-btn, .ticket-card, .result, .mode-btn, .toc-item, .tra-btn,
+    .line-btn, .test-option, .test-pill, .rank-mini, .test-next-btn, .mob-ticket-nav .btn {
+      transition: none !important;
+    }
+  }
+}

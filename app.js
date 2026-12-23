@@ -13,10 +13,10 @@
   };
 
   var state = {
-    version: "v2.0.16",
+    version: "v2.0.19",
     apkUrl: FALLBACK.apk,
     exeUrl: FALLBACK.exe,
-    apkSize: "144 МБ",
+    apkSize: "120 МБ",
     exeSize: "149 МБ"
   };
 
@@ -332,6 +332,88 @@
   }
 
   /* ============================================================
+     Модальное окно установки на iPhone (iOS PWA)
+     ============================================================ */
+
+  var IOS_APP_FALLBACK = "https://petrovpetrov98-dotcom.github.io/metro-81717-download/app/";
+  var iosModal = null;
+  var iosQrImage = null;
+  var iosQrNote = null;
+  var iosLastFocus = null;
+  var iosQrToken = 0;
+
+  function iosAppUrl() {
+    if (!/^https?:$/i.test(window.location.protocol)) return IOS_APP_FALLBACK;
+    try {
+      return new URL("app/", window.location.href.split("#")[0]).href;
+    } catch (e) {
+      return IOS_APP_FALLBACK;
+    }
+  }
+
+  function renderIosQr() {
+    if (!iosQrImage || !iosQrNote) return;
+    var token = ++iosQrToken;
+    var url = iosAppUrl();
+    var openLink = $("#iosOpenLink");
+    if (openLink) openLink.setAttribute("href", "./app/");
+    iosQrImage.classList.remove("is-ready");
+    iosQrNote.classList.remove("is-error");
+    iosQrNote.textContent = "Готовим QR-код…";
+    var img = new Image();
+    img.onload = function () {
+      if (token !== iosQrToken) return;
+      iosQrImage.src = img.src;
+      iosQrImage.classList.add("is-ready");
+      iosQrNote.textContent = "Наведите камеру iPhone на QR-код — откроется веб-приложение.";
+    };
+    img.onerror = function () {
+      if (token !== iosQrToken) return;
+      iosQrImage.classList.remove("is-ready");
+      iosQrNote.classList.add("is-error");
+      iosQrNote.textContent = "Не удалось построить QR-код. Откройте ссылку вручную: " + url;
+    };
+    img.src =
+      "https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=12&data=" +
+      encodeURIComponent(url);
+  }
+
+  function openIosModal() {
+    if (!iosModal) return;
+    iosLastFocus = document.activeElement;
+    iosModal.classList.add("is-open");
+    iosModal.setAttribute("aria-hidden", "false");
+    document.documentElement.style.overflow = "hidden";
+    renderIosQr();
+    var closeBtn = $(".modal-close", iosModal);
+    if (closeBtn && closeBtn.focus) closeBtn.focus();
+  }
+
+  function closeIosModal() {
+    if (!iosModal) return;
+    iosModal.classList.remove("is-open");
+    iosModal.setAttribute("aria-hidden", "true");
+    document.documentElement.style.overflow = "";
+    if (iosLastFocus && iosLastFocus.focus) iosLastFocus.focus();
+  }
+
+  function initIosModal() {
+    iosModal = $("#iosModal");
+    iosQrImage = $("#iosQrImage");
+    iosQrNote = $("#iosQrNote");
+    if (!iosModal) return;
+    $$("[data-ios]").forEach(function (btn) {
+      btn.addEventListener("click", openIosModal);
+    });
+    $$("[data-close-ios]", iosModal).forEach(function (el) {
+      el.addEventListener("click", closeIosModal);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && iosModal.classList.contains("is-open")) closeIosModal();
+    });
+  }
+
+  /* ============================================================
      Hero: видео состава 81-717.5, параллакс и частицы
      ============================================================ */
 
@@ -581,6 +663,7 @@
   initTicketDots();
   initPreview();
   initModal();
+  initIosModal();
   loadRelease();
   initHero();
 })();
