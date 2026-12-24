@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    Метро 81-717 · v2.0.4 — ядро приложения (web/app.js)
    ============================================================ */
 (function () {
@@ -18,7 +18,7 @@
     books: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20"/><path d="M8 7h8"/></svg>',
     search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>',
     schemes: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h7"/><circle cx="20" cy="12" r="1.6"/><circle cx="3" cy="12" r="1.6"/></svg>',
-    stations: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="13" rx="3"/><path d="M8 16v3M16 16v3M8 8h8M8 11h5"/><circle cx="9" cy="13" r=".7" fill="currentColor"/><circle cx="15" cy="13" r=".7" fill="currentColor"/></svg>',
+    malfunctions: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M4.2 7.2l2.1 2.1M17.7 14.7l2.1 2.1M3 12h3M18 12h3M4.2 16.8l2.1-2.1M17.7 9.3l2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>',
     tickets: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M12 6v12" stroke-dasharray="2 3"/></svg>',
     feedback: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 14h5"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>',
@@ -40,15 +40,15 @@
 
   const NAV = [
     ["books", "Учебники", I.books],
-    ["search", "Поиск", I.search],
     ["schemes", "Схемы", I.schemes],
-    ["stations", "Станции", I.stations],
+    ["malfunctions", "Неисправности", I.malfunctions],
+    ["search", "Поиск", I.search],
     ["tickets", "Билеты", I.tickets],
     ["feedback", "Предложения", I.feedback],
   ];
   const SECTION_TITLES = {
-    books: "Учебники", search: "Поиск", schemes: "Схемы",
-    stations: "Станции", tickets: "Билеты", feedback: "Предложения",
+    books: "Учебники", schemes: "Схемы", malfunctions: "Неисправности",
+    search: "Поиск", tickets: "Билеты", feedback: "Предложения",
   };
   const LS_KEY = "metro81717.v2.tabs";
   const LS_THEME = "metro81717.v2.theme";
@@ -68,7 +68,6 @@
     lastSearchSeq: 0,
     bookSeq: 0,
     saveTimer: null,
-    stationFit: null,
   };
   let readerDragBound = false;
   let schemeResizeHandler = null;
@@ -156,12 +155,8 @@
       bookRotate: 0,
       bookText: false,
       bookQuery: "",
-      stationImage: null,
-      stationLine: null,
-      stationName: null,
       searchQuery: "",
       searchScope: "all",
-      stationsLine: null,
       ticketsClass: null,
       ticketOpen: null,
       ticketsQuery: "",
@@ -242,9 +237,7 @@
         defaultMode(tab.schemeSection);
       return mode ? "Схемы · " + mode.title : "Схемы";
     }
-    if (tab.section === "stations") {
-      return tab.stationName ? "Станция · " + tab.stationName : "Станции";
-    }
+    if (tab.section === "malfunctions") return "Неисправности";
     if (tab.section === "tickets") return "Билеты";
     if (tab.section === "feedback") return "Предложения";
     return "Поиск";
@@ -292,7 +285,17 @@
       if (!raw) return false;
       const data = JSON.parse(raw);
       if (!data || !Array.isArray(data.tabs) || !data.tabs.length) return false;
-      state.tabs = data.tabs.map((t) => Object.assign(makeTab(t.section), t));
+      const validSections = NAV.map((item) => item[0]);
+      state.tabs = data.tabs.map((t) => {
+        const safeSection = validSections.indexOf(t.section) >= 0 ? t.section : "search";
+        const tab = Object.assign(makeTab(safeSection), t);
+        tab.section = safeSection;
+        if (safeSection === "search") {
+          tab.searchResults = [];
+          if (["all", "scheme", "ticket", "book", "fault"].indexOf(tab.searchScope) < 0) tab.searchScope = "all";
+        }
+        return tab;
+      });
       state.active = state.tabs.some((t) => t.id === data.active)
         ? data.active : state.tabs[0].id;
       return true;
@@ -337,44 +340,6 @@
       tab.bookQuery = "";
     }
   }
-  function ensureStationsLine(tab) {
-    if (!tab || tab.section !== "stations") return;
-    const lines = (state.boot && state.boot.stations) || [];
-    if (!lines.length) {
-      tab.stationLine = null;
-      tab.stationImage = null;
-      tab.stationName = null;
-      return;
-    }
-    if (!lines.some((line) => line.name === tab.stationLine)) {
-      tab.stationLine = lines[0].name;
-      tab.stationImage = null;
-      tab.stationName = null;
-    }
-    const line = lines.find((item) => item.name === tab.stationLine) || lines[0];
-    if (tab.stationImage && !line.stations.some((st) => st.image === tab.stationImage)) {
-      tab.stationImage = null;
-      tab.stationName = null;
-    }
-  }
-  function stationByImage(image) {
-    if (!state.boot) return null;
-    for (const line of state.boot.stations) {
-      for (const station of line.stations) {
-        if (station.image === image) return { line: line, station: station };
-      }
-    }
-    return null;
-  }
-  function allStations() {
-    if (!state.boot) return [];
-    const out = [];
-    state.boot.stations.forEach((line) => {
-      line.stations.forEach((station) => out.push({ line: line, station: station }));
-    });
-    return out;
-  }
-
   /* --------------------------------------------------------- навигация */
   function openSection(section) {
     const tab = activeTab();
@@ -389,12 +354,6 @@
       tab.bookRotate = 0;
       tab.bookText = false;
       tab.bookQuery = "";
-    }
-    if (section === "stations") {
-      const lines = (state.boot && state.boot.stations) || [];
-      tab.stationImage = null;
-      tab.stationLine = lines.length ? lines[0].name : null;
-      tab.stationName = null;
     }
     if (section === "tickets") {
       tab.ticketOpen = null;
@@ -436,24 +395,23 @@
     const tab = activeTab();
     if (!tab) return;
     ensureBookOpen(tab);
-    ensureStationsLine(tab);
     renderTabs();
     $$(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.section === tab.section);
     });
     const view = el("view");
     view.classList.toggle("fixed", tab.section === "schemes" ||
-      tab.section === "stations" || tab.section === "books");
+      tab.section === "books");
     view.innerHTML = renderSection(tab);
     setStatus(SECTION_TITLES[tab.section] || "",
-      "Метро 81-717 · v" + (state.boot.app.version || "2.0.4"));
+      "Метро 81-717 · v" + (state.boot.app.version || "2.0.22"));
 
     if (tab.section === "schemes" && window.MetroModules.schemes) window.MetroModules.schemes.initSchemesView(tab);
     else if (tab.section === "books" && window.MetroModules.books) window.MetroModules.books.initReader(tab);
-    else if (tab.section === "stations" && window.MetroModules.schemes) window.MetroModules.schemes.initStationsView(tab);
     else if (tab.section === "tickets" && window.MetroModules.tickets) window.MetroModules.tickets.bindTickets(tab);
     else if (tab.section === "search") bindSearch(tab);
     else if (tab.section === "feedback") bindFeedback(tab);
+    else if (tab.section === "malfunctions" && window.MetroModules.faults) window.MetroModules.faults.init(tab);
 
     if (!view.classList.contains("fixed")) {
       view.scrollTop = tab.scrollTop || 0;
@@ -472,11 +430,20 @@
     switch (tab.section) {
       case "books": return window.MetroModules.books && window.MetroModules.books.renderReader ? window.MetroModules.books.renderReader(tab) : "";
       case "schemes": return window.MetroModules.schemes && window.MetroModules.schemes.renderSchemes ? window.MetroModules.schemes.renderSchemes(tab) : "";
-      case "stations": return window.MetroModules.schemes && window.MetroModules.schemes.renderStations ? window.MetroModules.schemes.renderStations(tab) : "";
+      case "malfunctions": return (window.MetroModules.faults && window.MetroModules.faults.render) ? window.MetroModules.faults.render(tab) : renderMalfunctions();
       case "tickets": return window.MetroModules.tickets && window.MetroModules.tickets.renderTickets ? window.MetroModules.tickets.renderTickets(tab) : "";
       case "feedback": return renderFeedback(tab);
       default: return renderSearch(tab);
     }
+  }
+
+  function renderMalfunctions() {
+    return '<div class="view-inner malfunctions-view">' +
+      '<div class="placeholder-view">' +
+      '<span class="badge amber">Раздел в разработке</span>' +
+      '<h2>Выход из неисправностей 81-717 / 81-714</h2>' +
+      '<p>Материалы готовятся и появятся в ближайшем обновлении.</p>' +
+      '</div></div>';
   }
 
   /* ============================================================ search */
@@ -485,14 +452,14 @@
     return '<div class="view-inner search-page">' +
       '<div class="search-center">' +
       '<div class="search-hero"><h1>Поиск по справочнику</h1>' +
-      "<p>Схемы, станции и светофоры, билеты и учебники — всё в одном месте</p>" +
+      "<p>Схемы, билеты, учебники и неисправности — всё в одном месте</p>" +
       '<div class="search-big">' + I.search +
-      '<input id="globalSearch" placeholder="Например: Тормоз-1, ЛК4, Московская, КСБ…" value="' +
+      '<input id="globalSearch" placeholder="Например: Тормоз-1, ЛК4, КСБ1…" value="' +
       esc(tab.searchQuery || "") + '"><kbd>Ctrl</kbd></div>' +
       '<div class="search-meta" id="searchMeta"></div></div>' +
       '<div class="search-filters seg" id="searchScope">' +
-      [["all", "Все"], ["scheme", "Схемы"], ["station", "Станции"],
-       ["ticket", "Билеты"], ["book", "Учебники"]].map((scope) => (
+      [["all", "Все"], ["scheme", "Схемы"],
+       ["ticket", "Билеты"], ["book", "Учебники"], ["fault", "Неисправности"]].map((scope) => (
         '<button data-scope="' + scope[0] + '" class="' +
         (tab.searchScope === scope[0] ? "active" : "") + '">' + scope[1] + "</button>"
       )).join("") + "</div>" +
@@ -501,14 +468,36 @@
 
   function bindSearch(tab) {
     const input = el("globalSearch");
+    const host = el("searchResults");
     if (input) {
       input.addEventListener("input", debounce(() => {
         tab.searchQuery = input.value;
         saveState();
         runSearch(tab);
-      }, 220));
+      }, 180));
       input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") runSearch(tab);
+        if (event.key === "Enter") {
+          event.preventDefault();
+          tab.searchQuery = input.value;
+          saveState();
+          runSearch(tab);
+        }
+      });
+    }
+    if (host) {
+      host.addEventListener("click", (event) => {
+        const hint = event.target.closest ? event.target.closest("[data-hint]") : null;
+        if (hint) {
+          tab.searchQuery = hint.dataset.hint || "";
+          saveState();
+          render();
+          return;
+        }
+        const result = event.target.closest ? event.target.closest(".result") : null;
+        if (!result) return;
+        let target;
+        try { target = JSON.parse(result.dataset.target); } catch (err) { return; }
+        navigateTarget(tab, result.dataset.kind, target);
       });
     }
     $$("#searchScope button").forEach((btn) => {
@@ -530,15 +519,9 @@
     if (!host) return;
     const query = (tab.searchQuery || "").trim();
     if (query.length < 2) {
+      tab.searchResults = [];
       if (meta) meta.innerHTML = '<span class="tiny muted">Введите минимум 2 символа</span>';
       host.innerHTML = searchHints();
-      $$("[data-hint]", host).forEach((btn) => {
-        btn.addEventListener("click", () => {
-          tab.searchQuery = btn.dataset.hint;
-          saveState();
-          render();
-        });
-      });
       return;
     }
     const seq = ++state.lastSearchSeq;
@@ -547,9 +530,12 @@
     try {
       const data = await apiCall("search", query);
       if (seq !== state.lastSearchSeq) return;
-      tab.searchResults = (data && data.items) || [];
+      if (data && data.ok === false) throw new Error(data.message || "ошибка поиска");
+      tab.searchResults = data && Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []);
       renderSearchResults(tab);
     } catch (err) {
+      if (seq !== state.lastSearchSeq) return;
+      tab.searchResults = [];
       host.innerHTML = '<div class="empty"><h3>Ошибка поиска</h3><p>' +
         esc(err.message || err) + "</p></div>";
       if (meta) meta.innerHTML = "";
@@ -568,14 +554,14 @@
     }
     if (!items.length) {
       host.innerHTML = '<div class="empty"><h3>Ничего не найдено</h3>' +
-        "<p>Попробуйте обозначение (ЛК4, КСБ1, РК18) или название станции.</p></div>";
+        "<p>Попробуйте обозначение (ЛК4, КСБ1, РК18) или слово из учебника.</p></div>";
       return;
     }
     const groups = [
       ["scheme", "Схемы", I.schemes],
-      ["station", "Станции", I.stations],
       ["ticket", "Билеты", I.tickets],
       ["book", "Учебники", I.books],
+      ["fault", "Неисправности", I.malfunctions],
     ];
     host.innerHTML = groups.map((group) => {
       const groupItems = items.filter((item) => item.kind === group[0]);
@@ -583,7 +569,7 @@
       return '<div class="result-group"><h3>' + group[2] + " " + group[1] +
         ' <span class="count">' + groupItems.length + "</span></h3>" +
         groupItems.map((item) => (
-          '<button class="result" data-kind="' + esc(item.kind) + '" data-target="' +
+          '<button type="button" class="result" data-kind="' + esc(item.kind) + '" data-target="' +
           esc(JSON.stringify(item.target)) + '"><span class="r-icon">' + group[2] + "</span>" +
           '<span class="r-main"><span class="r-title">' + highlightText(item.title, tab.searchQuery) +
           '</span><span class="r-sub">' + highlightText(item.sub || "", tab.searchQuery) +
@@ -591,13 +577,6 @@
           "</span></span></button>"
         )).join("") + "</div>";
     }).join("");
-    $$(".result", host).forEach((btn) => {
-      btn.addEventListener("click", () => {
-        let target;
-        try { target = JSON.parse(btn.dataset.target); } catch (err) { return; }
-        navigateTarget(tab, btn.dataset.kind, target);
-      });
-    });
   }
 
   function highlightText(text, query) {
@@ -615,7 +594,6 @@
     const hints = [
       ["Тормоз-1", "Режимы торможения и пути тока"],
       ["КСБ1", "Тиристорные ключи и аппараты"],
-      ["Московская", "Станция, светофоры и ТРА"],
       ["ЛК4", "Линейный контактор в цепях"],
       ["РК18", "Позиции реостатного контроллера"],
       ["пневматик", "Пневматическое оборудование"],
@@ -635,11 +613,6 @@
       tab.schemeMode = target.mode;
       tab.selfcheck = false;
       tab.highlights = [];
-    } else if (kind === "station") {
-      tab.section = "stations";
-      tab.stationImage = target.image;
-      tab.stationName = target.name;
-      tab.stationLine = target.line;
     } else if (kind === "book") {
       tab.section = "books";
       tab.bookDoc = target.doc;
@@ -647,6 +620,12 @@
       tab.bookZoom = 1;
       tab.bookRotate = 0;
       tab.bookText = false;
+      tab.bookQuery = "";
+      tab.bookPanX = 0;
+      tab.bookPanY = 0;
+    } else if (kind === "fault") {
+      tab.section = "malfunctions";
+      if (window.MetroModules.faults && window.MetroModules.faults.openTarget) window.MetroModules.faults.openTarget(tab, target);
     } else if (kind === "ticket") {
       tab.section = "tickets";
       tab.ticketsClass = target.class_id;
@@ -654,16 +633,19 @@
       tab.ticketSelfcheck = false;
       tab.ticketHiddenQ = {};
       tab.ticketFont = 1;
+      tab.ticketsView = "tickets";
       if (!state.tickets) {
         apiCall("tickets").then((data) => {
           state.tickets = data || { classes: [] };
           render();
           scrollToQuestion(tab, target);
-        });
+        }).catch(() => { toast("Не удалось загрузить билеты", "err"); });
         toast("Открываю билет " + target.ticket + "…");
         saveState();
         return;
       }
+    } else {
+      return;
     }
     tab.scrollTop = 0;
     saveState();
@@ -685,7 +667,7 @@
   function renderFeedback(tab) {
     const draft = tab.feedback || {};
     const categories = state.boot.feedback_categories || [];
-    if (!draft.category && categories.length) draft.category = categories[0];
+    if (categories.length && categories.indexOf(draft.category) < 0) draft.category = categories[0];
     const max = (state.boot.limits && state.boot.limits.max_description) || 500;
     return '<div class="view-inner">' +
       '<div class="page-head"><div><h1>Предложения</h1>' +
@@ -696,7 +678,7 @@
       categories.map((cat) => '<option' + (cat === draft.category ? " selected" : "") + ">" +
         esc(cat) + "</option>").join("") + "</select></div>" +
       '<div class="form-row"><label for="fbObject">Раздел или объект (необязательно)</label>' +
-      '<input id="fbObject" maxlength="120" placeholder="Например: схема «Тормоз-1», станция Московская" value="' +
+      '<input id="fbObject" maxlength="120" placeholder="Например: схема «Тормоз-1», билет 8" value="' +
       esc(draft.object || "") + '"></div>' +
       '<div class="form-row"><label for="fbDescription">Подробное описание</label>' +
       '<textarea id="fbDescription" maxlength="' + max + '" placeholder="Опишите, что не так или что хотелось бы улучшить…">' +
@@ -713,10 +695,10 @@
       "Ответ придёт туда, откуда вы обычно пишете разработчику.</p>" +
       "<ul><li>Опишите, где именно возникла проблема.</li>" +
       "<li>Для схемы укажите режим и аппарат.</li>" +
-      "<li>Для станции — название и светофор.</li></ul>" +
+      "<li>Для билета укажите номер и вопрос.</li></ul>" +
       '<div style="margin-top:14px"><div class="kv"><span>Версия</span><b>v' +
       esc(state.boot.app.version) + '</b></div><div class="kv"><span>Сборка</span><b>' +
-      (state.boot.app.frozen ? "релиз .exe" : "запуск из Python") + "</b></div>" +
+      esc(state.boot.app.build || "Android APK") + "</b></div>" +
       '<div class="kv"><span>Репозиторий</span><b>' + esc(state.boot.app.repo) +
       "</b></div></div></aside></div></div>";
   }
@@ -864,7 +846,7 @@
       state.update = info;
       updateUI(info);
       if (!silent) {
-        if (info.ok && info.available) showUpdateModal(info);
+        if ((info.ok && info.available) || (info && info.web)) showUpdateModal(info);
         else toast(info.message || "Обновления недоступны",
           info.ok ? "ok" : "err");
       }
@@ -928,6 +910,19 @@
     const host = el("modalHost");
     if (!host) return;
     host.classList.remove("hidden");
+    if (isWebMode() || (info && info.web)) {
+      const ver = (info && info.current) || (state.boot && state.boot.app.version) || "";
+      host.innerHTML = '<div class="modal"><h2>Версия iOS PWA v' + esc(ver) + "</h2>" +
+        "<p>Установлена веб-версия приложения. Обновление кэша Service Worker загрузит свежие файлы без скачивания .apk.</p>" +
+        '<div class="modal-actions"><button class="btn ghost" id="updLater">Позже</button>' +
+        '<button class="btn primary" id="updInstall">Обновить кэш</button></div></div>';
+      el("updLater").addEventListener("click", closeModal);
+      el("updInstall").addEventListener("click", () => {
+        closeModal();
+        updateWebCache();
+      });
+      return;
+    }
     host.innerHTML = '<div class="modal"><h2>Доступна версия v' + esc(info.latest) + "</h2>" +
       "<p>Установлена v" + esc(info.current) + " · " + esc(info.name || "") + "</p>" +
       (info.notes ? "<h3>Что нового</h3><pre>" + esc(info.notes.slice(0, 1600)) + "</pre>" : "") +
@@ -1044,7 +1039,7 @@
       if (tab) { event.preventDefault(); closeTab(tab.dataset.tab); }
     });
     el("updateBtn").addEventListener("click", () => {
-      if (isWebMode()) { updateWebCache(); return; }
+      if (isWebMode()) { showUpdateModal({ web: true, current: (state.boot && state.boot.app.version) || "" }); return; }
       if (state.update && state.update.ok && state.update.available) showUpdateModal(state.update);
       else checkUpdates(false);
     });
@@ -1117,10 +1112,6 @@
         state.active = tab.id;
       }
       state.tabs.forEach(ensureBookOpen);
-      state.tabs.forEach(ensureStationsLine);
-      document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && window.MetroModules.schemes && window.MetroModules.schemes.toggleStationFullscreen) window.MetroModules.schemes.toggleStationFullscreen(false);
-      });
       document.title = "Метро 81-717 · v" + boot.app.version;
       const pill = el("versionPill");
       if (pill) pill.textContent = "v" + boot.app.version;
@@ -1139,8 +1130,8 @@ setSplashProgress(85, "Подготовка интерфейса…");
       window.MetroUI = window.MetroUI || {};
       window.MetroUI.onUpdateEvent = onUpdateEvent;
       window.MetroUI.bootstrapped = true;
-      setStatus("Готово", "Схем: " + boot.stats.schemes + " · станций: " +
-        boot.stats.stations + " · билетов: " + boot.stats.tickets);
+      setStatus("Готово", "Схем: " + boot.stats.schemes + " · билетов: " +
+        boot.stats.tickets + " · учебников: " + (boot.stats.books || (boot.books || []).length));
       setSplashProgress(100, "Готово");
       setTimeout(() => checkUpdates(true), (state.boot.app && 2500) || 2500);
     }).catch((err) => {

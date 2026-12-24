@@ -100,11 +100,19 @@
   }
   body.light .mob-zoom button { background: rgba(255, 255, 255, 0.9) !important; }
 
-  /* ---------- books / schemes / stations: single-column fixed layout ---------- */
+  /* ---------- books / schemes: single-column fixed layout ---------- */
   .page-head { margin-bottom: 8px !important; gap: 6px !important; align-items: center !important; }
   .page-head h1 { font-size: 19px !important; margin: 0 !important; }
   .page-head p { display: none !important; }
   .page-head .seg { width: 100% !important; overflow-x: auto !important; flex-wrap: nowrap !important; }
+
+  /* живое смещение страницы за пальцем при свайпе (только 1x) */
+  .reader-page.swipe-tracking, #readerText.swipe-tracking {
+    transition: none !important;
+    will-change: transform;
+    touch-action: pan-y;
+  }
+  #readerText { will-change: transform; }
 
   /* ---------- books ---------- */
   /* максимальная площадь под чтение: без отступов и карточек */
@@ -272,56 +280,6 @@
   }
   .viewer-tools button { width: 42px !important; height: 42px !important; }
   .viewer-tools .zoom-label { min-width: 42px !important; padding: 2px 0 !important; font-size: 10.5px !important; }
-
-  /* ---------- stations ---------- */
-  .stations-view { display: flex !important; flex-direction: column !important; flex: 1 1 auto !important; min-height: 0 !important; position: relative !important; }
-  .station-bar {
-    display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 6px !important;
-    position: relative !important; flex: 0 0 auto !important; padding: 0 0 2px 0 !important;
-  }
-  .station-bar > .mob-picker-btn { flex: 1 1 160px !important; width: auto !important; }
-  .line-switch {
-    display: none !important; position: absolute !important; top: calc(100% + 6px) !important; left: 0 !important; right: 0 !important;
-    flex-wrap: wrap !important; gap: 6px !important; padding: 10px !important; z-index: 80 !important;
-    max-height: 60dvh !important; overflow-y: auto !important;
-    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
-    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
-  }
-  .line-switch.mob-open { display: flex !important; }
-  .line-btn { min-height: 44px !important; padding: 8px 12px !important; }
-  .zoom-group { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; align-items: center !important; }
-  .zoom-ind { display: none !important; }
-  .tool-btn, .tool-btn.wide, #stationFullBtn { min-height: 40px !important; padding: 6px 12px !important; }
-  .station-body {
-    display: flex !important; flex-direction: column !important; flex: 1 1 auto !important;
-    min-height: 0 !important; overflow: hidden !important; position: relative !important; gap: 6px !important;
-  }
-  .station-viewer { flex: 1 1 auto !important; min-height: 0 !important; width: 100% !important; }
-  .station-bottom {
-    flex: 0 0 auto !important; padding: 0 !important; margin: 0 !important;
-    position: relative !important; display: flex !important; flex-direction: column !important; gap: 6px !important;
-    border: 0 !important; background: transparent !important;
-  }
-  .station-bottom-head { display: none !important; }
-  .tra-row {
-    display: none !important; position: absolute !important; bottom: calc(100% + 6px) !important; left: 0 !important; right: 0 !important;
-    grid-template-columns: 1fr 1fr !important; gap: 6px !important; padding: 10px !important;
-    max-height: 55dvh !important; overflow-y: auto !important; z-index: 75 !important;
-    background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
-    border-radius: 14px !important; box-shadow: 0 18px 40px rgba(0,0,0,0.55) !important;
-  }
-  .station-bottom.mob-open .tra-row { display: grid !important; }
-  .tra-btn { min-height: 44px !important; padding: 8px 10px !important; font-size: 13px !important; text-align: left !important; }
-  .station-signals {
-    display: none !important; position: absolute !important; inset: 0 !important; z-index: 30 !important;
-    width: 100% !important; max-width: 100% !important; height: 100% !important; max-height: none !important;
-    overflow-y: auto !important; margin: 0 !important; padding: 10px !important;
-    background: var(--panel) !important; border-radius: 14px !important;
-  }
-  .station-signals.mob-open { display: block !important; }
-  .station-signals-head { flex-wrap: wrap !important; gap: 8px !important; }
-  .station-signals-body { overflow-x: auto !important; }
-  .signal-table { min-width: 560px !important; }
 
   /* ---------- search ---------- */
   .search-center { max-width: 100% !important; }
@@ -564,18 +522,6 @@
   .info-pane .tok { padding: 2px 3px !important; border-radius: 5px !important; }
   .info-pane .expand-btn { min-height: 44px !important; width: 100% !important; margin-top: 6px !important; }
 
-  /* станции: читаемая таблица светофоров и крупные кнопки */
-  .station-bar .tool-btn, .station-bar .tool-btn.wide, .station-bar #stationFullBtn { min-height: 44px !important; padding: 6px 12px !important; font-size: 13px !important; }
-  .station-signals { padding: 10px 10px calc(12px + env(safe-area-inset-bottom)) 10px !important; }
-  .station-signals-head { margin-bottom: 8px !important; }
-  .station-signals-head h3 { font-size: 16px !important; line-height: 1.3 !important; margin: 0 0 2px 0 !important; }
-  .station-signals-tools { width: 100% !important; display: flex !important; gap: 6px !important; }
-  .station-signals-tools .btn { flex: 1 1 auto !important; min-height: 44px !important; padding: 6px 10px !important; font-size: 13px !important; justify-content: center !important; }
-  .station-signals-body { overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }
-  .signal-table { min-width: 520px !important; font-size: 13px !important; }
-  .signal-table th, .signal-table td { padding: 9px 8px !important; line-height: 1.35 !important; }
-  .signal-table thead th { position: sticky !important; top: 0 !important; z-index: 2 !important; background: var(--panel) !important; }
-
   /* билеты: листание вопросов под большой палец */
   .ticket-open-view { padding-bottom: 76px !important; }
   .ticket-anchor { width: 44px !important; height: 44px !important; min-width: 44px !important; font-size: 14px !important; border-radius: 12px !important; }
@@ -634,19 +580,21 @@
   .viewer-tools button { width: 44px !important; height: 44px !important; }
 
   #mainnav .nav-btn, .btn, .mode-btn, .ticket-card, .result, .hint-card button,
-  .toc-item, .book-pick, .tra-btn, .line-btn, .test-option, .test-pill {
+  .toc-item, .book-pick, .test-option, .test-pill {
     transition: transform .12s ease, background-color .15s ease, border-color .15s ease !important;
     will-change: transform;
   }
   .btn:active, #mainnav .nav-btn:active, .ticket-card:active, .result:active,
-  .mode-btn:active, .toc-item:active, .tra-btn:active, .line-btn:active, .test-pill:active {
+  .mode-btn:active, .toc-item:active, .test-pill:active {
     transform: scale(.97) !important;
   }
   #mainnav .nav-btn.active { background: rgba(79,209,197,.12) !important; }
 
   @media (prefers-reduced-motion: reduce) {
-    .btn, #mainnav .nav-btn, .ticket-card, .result, .mode-btn, .toc-item, .tra-btn,
-    .line-btn, .test-option, .test-pill, .rank-mini, .test-next-btn, .mob-ticket-nav .btn {
+    .btn, #mainnav .nav-btn, .ticket-card, .result, .mode-btn, .toc-item,
+    .test-option, .test-pill, .rank-mini, .test-next-btn, .mob-ticket-nav .btn,
+    .reader-page.page-enter-next, .reader-page.page-enter-prev,
+    #readerText.page-enter-next, #readerText.page-enter-prev {
       transition: none !important;
     }
   }

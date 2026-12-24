@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2.0.19-ios2";
+  var VERSION = "2.0.22-ios";
   var CORE_CACHE = "metro81717-core-" + VERSION;
   var DATA_CACHE = "metro81717-data-" + VERSION;
   var IMAGE_CACHE = "metro81717-img-" + VERSION;
@@ -17,6 +17,7 @@
     "./manifest.json",
     "./image_manifest.json",
     "./pwa_offline.js",
+    "./faults.css",
     "./style.css",
     "./mobile_native.css",
     "./offline_bundle.js",
@@ -29,21 +30,22 @@
     "./schemes.js",
     "./books.js",
     "./mobile_ux.js",
+    "./faults.js",
     "./app.js",
     "./icons/icon-192.png",
     "./icons/icon-512.png",
     "./icons/apple-touch-icon.png"
   ];
 
-  // Данные: билеты, ТРА, схемы (индекс и изображения), тексты книг.
+  // Данные: билеты, схемы, неисправности (индекс и изображения), тексты книг.
   var DATA_ASSETS = [
+    "./data/faults.json",
     "./data/tickets.json",
     "./data/library.json",
     "./data/toc.json",
     "./data/quiz.json",
     "./data/settings.json",
     "./data/interactive_schemes.json",
-    "./data/stations/texts.json",
     "./data/pages/isi.json",
     "./data/pages/idp.json",
     "./data/pages/electric.json",

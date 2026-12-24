@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const LS_KEY = "metro_user_rank_v1";
-  const KEYS = ["tickets", "schemes", "stations", "books", "tests"];
+  const KEYS = ["tickets", "schemes", "books", "tests"];
   const RANKS = [
     { min: 0,   title: "Помощник машиниста",             type: "junior",  stars: 0 },
     { min: 15,  title: "Машинист без класса",            type: "driver",  stars: 0 },
@@ -16,7 +16,7 @@
   ];
 
   function empty() {
-    return { tickets: [], schemes: [], stations: [], books: [], tests: [] };
+    return { tickets: [], schemes: [], books: [], tests: [] };
   }
 
   function merge(a, b) {
@@ -49,7 +49,6 @@
   function score() {
     return (progress.tickets.length * 2) +
            (progress.schemes.length * 3) +
-           (progress.stations.length * 2) +
            (progress.books.length * 1) +
            (progress.tests.length * 5);
   }
@@ -107,7 +106,6 @@
       <div class="rank-stats" style="flex-wrap:wrap;gap:6px 12px">
         <span>Билетов: <b>${progress.tickets.length}</b> (+2)</span>
         <span>Схем: <b>${progress.schemes.length}</b> (+3)</span>
-        <span>Станций: <b>${progress.stations.length}</b> (+2)</span>
         <span>Страниц: <b>${progress.books.length}</b> (+1)</span>
         <span>Тестов: <b>${progress.tests.length}</b> (+5)</span>
       </div>

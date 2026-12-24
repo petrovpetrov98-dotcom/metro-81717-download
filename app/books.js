@@ -92,6 +92,35 @@
     if (!showText) setTimeout(function () { applyReaderZoom(tab); }, 30);
   }
 
+  function setBookSlideDir(tab, fromPage, toPage) {
+    if (!tab || toPage === fromPage) return false;
+    tab._bookSlideDir = toPage > fromPage ? "next" : "prev";
+    return true;
+  }
+
+  function playBookPageEnter(tab, direction) {
+    if (!tab || !direction) return;
+    const textBox = window.MetroApp.el("readerText");
+    const pageBox = window.MetroApp.el("readerPage");
+    const textVisible = textBox && textBox.style.display !== "none" && !textBox.classList.contains("hidden");
+    const target = textVisible ? textBox : pageBox;
+    if (!target) return;
+    const cls = direction === "next" ? "page-enter-next" : "page-enter-prev";
+    [textBox, pageBox].forEach((node) => {
+      if (!node) return;
+      node.classList.remove("page-enter-next", "page-enter-prev");
+      node.style.transition = "";
+      node.style.transform = "";
+    });
+    // Перезапуск CSS-анимации новой страницы.
+    void target.offsetWidth;
+    target.classList.add(cls);
+    if (tab._bookAnimTimer) clearTimeout(tab._bookAnimTimer);
+    tab._bookAnimTimer = setTimeout(() => {
+      target.classList.remove("page-enter-next", "page-enter-prev");
+    }, 340);
+  }
+
   function renderReader(tab) {
     const books = (window.MetroApp.boot && window.MetroApp.boot.books) || [];
     const book = window.MetroApp.bookById(tab.bookDoc) || books[0];
@@ -184,15 +213,26 @@
     const next = window.MetroApp.el("pageNext");
     const pageInput = window.MetroApp.el("pageInput");
     if (prev) prev.addEventListener("click", () => {
-      tab.bookPage = Math.max(1, (tab.bookPage || 1) - 1);
+      const cur = tab.bookPage || 1;
+      const nextPage = Math.max(1, cur - 1);
+      if (nextPage === cur) return;
+      tab.bookPage = nextPage;
+      setBookSlideDir(tab, cur, nextPage);
       window.MetroApp.saveState(); run();
     });
     if (next) next.addEventListener("click", () => {
-      tab.bookPage = Math.min(book.pages, (tab.bookPage || 1) + 1);
+      const cur = tab.bookPage || 1;
+      const nextPage = Math.min(book.pages, cur + 1);
+      if (nextPage === cur) return;
+      tab.bookPage = nextPage;
+      setBookSlideDir(tab, cur, nextPage);
       window.MetroApp.saveState(); run();
     });
     if (pageInput) pageInput.addEventListener("change", () => {
-      tab.bookPage = window.MetroApp.clamp(parseInt(pageInput.value, 10) || 1, 1, book.pages);
+      const cur = tab.bookPage || 1;
+      const nextPage = window.MetroApp.clamp(parseInt(pageInput.value, 10) || 1, 1, book.pages);
+      tab.bookPage = nextPage;
+      setBookSlideDir(tab, cur, nextPage);
       window.MetroApp.saveState(); run();
     });
     const mobPrev = window.MetroApp.el("mobPagePrev");
@@ -201,7 +241,10 @@
     if (mobNext && next) mobNext.addEventListener("click", () => next.click());
     window.MetroApp.$$("#tocList .toc-item").forEach((btn) => {
       btn.addEventListener("click", () => {
-        tab.bookPage = parseInt(btn.dataset.page, 10) || 1;
+        const cur = tab.bookPage || 1;
+        const nextPage = parseInt(btn.dataset.page, 10) || 1;
+        tab.bookPage = nextPage;
+        setBookSlideDir(tab, cur, nextPage);
         window.MetroApp.saveState(); run();
       });
     });
@@ -366,6 +409,8 @@
       window.MetroModules.ranks.track("books", tab.bookDoc + ":" + (tab.bookPage || 1));
     }
     const seq = ++window.MetroApp.state.bookSeq;
+    const slideDir = (tab && tab._bookSlideDir) || null;
+    if (tab) tab._bookSlideDir = null;
     const book = window.MetroApp.bookById(tab.bookDoc);
     const stage = window.MetroApp.el("readerStage");
     const pageBox = window.MetroApp.el("readerPage");
@@ -373,6 +418,14 @@
     const title = window.MetroApp.el("readerTitle");
     const input = window.MetroApp.el("pageInput");
     if (!stage || !pageBox) return;
+    pageBox.classList.remove("page-enter-next", "page-enter-prev");
+    pageBox.style.transition = "";
+    pageBox.style.transform = "";
+    if (textBox) {
+      textBox.classList.remove("page-enter-next", "page-enter-prev");
+      textBox.style.transition = "";
+      textBox.style.transform = "";
+    }
     pageBox.innerHTML = '<div class="loading-line"><span class="spinner small"></span>Загрузка страницы…</div>';
     try {
       const data = await window.MetroApp.apiCall("book_page", tab.bookDoc, tab.bookPage);
@@ -412,6 +465,7 @@
         tab.bookText = isMobileReader() && readable;
       }
       applyReaderMode(tab);
+      playBookPageEnter(tab, slideDir);
       window.MetroApp.$$("#tocList .toc-item").forEach((btn) => {
         btn.classList.toggle("active", parseInt(btn.dataset.page, 10) === data.page);
       });
@@ -443,7 +497,10 @@
       )).join("");
       window.MetroApp.$$("#bookResults .toc-item").forEach((btn) => {
         btn.addEventListener("click", () => {
-          tab.bookPage = parseInt(btn.dataset.page, 10) || 1;
+          const cur = tab.bookPage || 1;
+          const nextPage = parseInt(btn.dataset.page, 10) || 1;
+          tab.bookPage = nextPage;
+          setBookSlideDir(tab, cur, nextPage);
           window.MetroApp.saveState();
           loadBookPage(tab);
         });

@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    Метро 81-717 · v2.0.4 — тёмный современный интерфейс
    ============================================================ */
 :root {
@@ -606,7 +606,6 @@ body.light .tok-hl { color: #06312c; }
 }
 .view.fixed .page-head { flex: 0 0 auto; }
 .book-reader { flex: 1; min-height: 0; }
-.station-detail { flex: 1; min-height: 0; }
 .pane { display: flex; flex-direction: column; overflow: hidden; }
 .pane-head {
   padding: 12px 14px;
@@ -812,148 +811,6 @@ body.light .step mark { background: rgba(13, 148, 136, 0.28); }
   font-size: 11.5px;
   line-height: 1.4;
 }
-
-/* ----------------------------------------------------------- stations */
-.stations-view {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.station-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.line-switch { display: flex; gap: 8px; flex-wrap: wrap; }
-.line-btn {
-  min-height: 40px;
-  padding: 0 20px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 650;
-  letter-spacing: 0.2px;
-  transition: 0.16s ease;
-}
-.line-btn:hover { background: var(--panel-soft); border-color: var(--line-strong); }
-.line-btn.active {
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-  border-color: #60a5fa;
-  color: #fff;
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.28);
-}
-.zoom-group { display: flex; align-items: center; gap: 5px; }
-.tool-btn {
-  min-width: 34px;
-  height: 34px;
-  padding: 0 9px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 650;
-  transition: 0.14s ease;
-}
-.tool-btn.wide { padding: 0 12px; font-size: 12px; }
-.tool-btn:hover { background: var(--panel-soft); border-color: var(--line-strong); }
-.zoom-ind { margin-left: 4px; font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
-.zoom-ind b { color: var(--text); font-weight: 600; }
-.station-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.station-viewer { flex: 1; min-height: 0; }
-.station-signals {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  max-height: 300px;
-  overflow: hidden;
-}
-.station-signals-head {
-  flex: 0 0 auto;
-  padding: 10px 14px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  border-bottom: 1px solid var(--line);
-}
-.station-signals-head h3 { margin: 0 0 2px; font-size: 14px; }
-.station-signals-head p { margin: 0; font-size: 11px; color: var(--muted); }
-.station-signals-tools { display: flex; gap: 6px; flex: 0 0 auto; }
-.station-signals-body { overflow: auto; }
-.station-signals.collapsed .station-signals-body { display: none; }
-.station-bottom {
-  flex: 0 0 auto;
-  padding: 9px 12px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-.station-bottom-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.station-bottom-head strong { font-size: 13px; }
-.tra-row { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 3px; }
-.tra-btn {
-  flex: 0 0 auto;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel-soft);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  transition: 0.14s ease;
-}
-.tra-btn:hover { border-color: rgba(96, 165, 250, 0.5); }
-.tra-btn.active {
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-  border-color: #60a5fa;
-  color: #fff;
-}
-.stations-view.fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  padding: 14px;
-  background: var(--bg);
-}
-.stations-view.fullscreen .station-bottom,
-.stations-view.fullscreen .station-signals { display: none; }
-.signal-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-.signal-table th {
-  position: sticky; top: 0;
-  padding: 7px 6px;
-  text-align: left;
-  color: var(--muted-2);
-  font-weight: 600;
-  background: var(--panel-solid);
-  border-bottom: 1px solid var(--line-strong);
-  white-space: nowrap;
-}
-.signal-table td { padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.signal-table tr:hover td { background: var(--panel-soft); }
-.signal-table .sig-name { font-weight: 600; white-space: nowrap; }
-.signal-table .note { color: var(--muted); }
-.signal-purpose { white-space: nowrap; }
 
 /* ------------------------------------------------------------ tickets */
 .tickets-view { display: flex; flex-direction: column; }
@@ -1439,8 +1296,22 @@ body.light .test-setup-card select {
   align-self: flex-start;
 }
 /* Placeholder */
-.placeholder-view { max-width: 760px; margin: 0 auto; text-align: center; padding-top: 60px; }
+.placeholder-view { max-width: 760px; margin: 0 auto; text-align: center; padding: 72px 20px 40px; }
 .placeholder-icon { font-size: 48px; margin-bottom: 16px; display: block; }
+.malfunctions-view .placeholder-view {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: radial-gradient(520px 220px at 50% 0%, rgba(251, 191, 36, 0.12), transparent 65%), var(--panel-soft);
+  box-shadow: var(--shadow);
+}
+.malfunctions-view .placeholder-view h2 {
+  margin: 16px auto 8px;
+  max-width: 580px;
+  font-size: 21px;
+  line-height: 1.3;
+  color: var(--text);
+}
+.malfunctions-view .placeholder-view p { margin: 0; color: var(--muted); font-size: 13.5px; }
 
 /* ------------------------------------------------------------- search */
 .search-page { display: block; }
@@ -1570,9 +1441,10 @@ body.light .search-big input { background: rgba(255, 255, 255, 0.7); }
 
 .toast-host {
   position: fixed;
-  right: 18px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
-  display: flex; flex-direction: column; gap: 8px;
+  right: 18px;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
   z-index: 99999 !important;
+  display: flex; flex-direction: column; gap: 8px;
   pointer-events: none;
 }
 .toast {
@@ -1743,12 +1615,9 @@ body.light .statusbar { background: rgba(248, 251, 255, 0.75); }
   .search-hero h1 { font-size: 21px; }
   .search-big input { height: 46px; font-size: 13.5px; padding-right: 20px; }
   .search-big kbd { display: none; }
-  .toast-host { left: 12px; right: 12px; bottom: 34px; }
+  .toast-host { left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important; z-index: 99999 !important; }
   .toast { max-width: none; }
   .ticket-grid { grid-template-columns: 1fr; }
-  .station-bar { align-items: stretch; }
-  .line-switch, .zoom-group { width: 100%; }
-  .station-signals { max-height: 230px; }
   .statusbar { font-size: 9.5px; }
   .tabstrip-hint { display: none; }
 }
@@ -1964,4 +1833,23 @@ body.light .test-pill-bad { color: #7f1d1d !important; }
   .test-card-modern { flex-direction: column; align-items: stretch; padding: 14px; }
   .test-card-actions { width: 100%; }
   .test-card-actions .btn { flex: 1; }
+}
+
+
+/* Плавное перелистывание страниц учебников */
+@keyframes bookPageInNext {
+  from { opacity: 0; transform: translate3d(34vw, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes bookPageInPrev {
+  from { opacity: 0; transform: translate3d(-34vw, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.reader-page.page-enter-next, #readerText.page-enter-next {
+  animation: bookPageInNext 0.27s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  will-change: transform, opacity;
+}
+.reader-page.page-enter-prev, #readerText.page-enter-prev {
+  animation: bookPageInPrev 0.27s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  will-change: transform, opacity;
 }

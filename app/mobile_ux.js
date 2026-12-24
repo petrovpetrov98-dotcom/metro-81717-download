@@ -3,7 +3,7 @@
 
   /* ============================================================
      Metro 81-717 — мобильный интерфейс (одна рука)
-     - компактные выпадающие выборы (учебник, режим, линия, станция)
+     - компактные выпадающие выборы (учебник, режим)
      - плавающие кнопки масштаба (+ / − / Сброс)
      - свайп страниц, перетаскивание и щипковый зум пальцем
      - адаптация разметки после каждого рендера
@@ -55,6 +55,7 @@
     if (next === cur) return;
     tab.bookPage = next;
     tab.bookPanX = 0; tab.bookPanY = 0;
+    tab._bookSlideDir = delta > 0 ? "next" : "prev";
     if (app.saveState) app.saveState();
     var books = window.MetroModules && window.MetroModules.books;
     if (books && books.loadBookPage) books.loadBookPage(tab);
@@ -64,24 +65,70 @@
     var textEl = document.getElementById("readerText");
     if (!textEl || textEl.dataset.bookSwipe === "1") return;
     textEl.dataset.bookSwipe = "1";
-    var sx = 0, sy = 0, tracking = false;
+    var sx = 0, sy = 0, dx = 0, dy = 0, tracking = false, axis = null;
+    function resetTextTransform(animated) {
+      if (animated) {
+        textEl.style.transition = "transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)";
+        textEl.style.transform = "";
+        setTimeout(function () {
+          if (textEl.dataset.bookSwipe === "1") textEl.style.transition = "";
+        }, 220);
+      } else {
+        textEl.style.transition = "none";
+        textEl.style.transform = "";
+      }
+    }
     textEl.addEventListener("touchstart", function (ev) {
-      if (ev.touches.length !== 1) { tracking = false; return; }
+      if (ev.touches.length !== 1) { tracking = false; axis = null; resetTextTransform(false); return; }
+      var tab = activeTab();
+      var z = tab ? clampVal(tab.bookZoom || 1, 0.5, 3.5) : 1;
+      var rot = tab ? (((tab.bookRotate || 0) % 360 + 360) % 360) : 0;
+      if (Math.abs(z - 1) > 0.02 || rot !== 0) { tracking = false; axis = null; return; }
       tracking = true;
+      axis = null;
       sx = ev.touches[0].clientX;
       sy = ev.touches[0].clientY;
+      dx = 0; dy = 0;
+      textEl.classList.add("swipe-tracking");
+      textEl.style.transition = "none";
+      textEl.style.transform = "";
     }, { passive: true });
-    textEl.addEventListener("touchend", function (ev) {
+    textEl.addEventListener("touchmove", function (ev) {
+      if (!tracking || ev.touches.length !== 1) return;
+      var t = ev.touches[0];
+      dx = t.clientX - sx;
+      dy = t.clientY - sy;
+      if (!axis) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y";
+      }
+      if (axis === "x") {
+        textEl.style.transform = "translate3d(" + dx + "px,0,0)";
+        if (Math.abs(dx) > 12 && ev.cancelable) ev.preventDefault();
+      }
+    }, { passive: false });
+    function endTextSwipe(ev, cancelled) {
       if (!tracking) return;
       tracking = false;
-      var t = ev.changedTouches && ev.changedTouches[0];
-      if (!t) return;
-      var dx = t.clientX - sx;
-      var dy = t.clientY - sy;
+      var wasAxis = axis;
+      axis = null;
+      textEl.classList.remove("swipe-tracking");
+      if (cancelled || wasAxis !== "x") {
+        resetTextTransform(true);
+        return;
+      }
+      var t = ev && ev.changedTouches && ev.changedTouches[0];
+      if (t) {
+        dx = t.clientX - sx;
+        dy = t.clientY - sy;
+      }
+      resetTextTransform(true);
       if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) {
         bookGoPage(dx < 0 ? 1 : -1);
       }
-    }, { passive: true });
+    }
+    textEl.addEventListener("touchend", function (ev) { endTextSwipe(ev, false); }, { passive: true });
+    textEl.addEventListener("touchcancel", function (ev) { endTextSwipe(ev, true); }, { passive: true });
   }
 
   function bindBookTouch() {
@@ -128,7 +175,7 @@
       moved = false;
       startPanX = tab.bookPanX || 0;
       startPanY = tab.bookPanY || 0;
-      if (z > 1.02 || rot !== 0) {
+      if (Math.abs(z - 1) > 0.02 || rot !== 0) {
         mode = "pan";
         page.classList.remove("swipe-tracking");
       } else {
@@ -208,12 +255,20 @@
       mode = null;
       try { stage.style.touchAction = "pan-y"; } catch (e) { }
       page.classList.remove("swipe-tracking");
-      page.style.transition = "transform 0.22s cubic-bezier(0.4, 0, 0.2, 1)";
-      page.style.transform = "";
-      if (wasMode === "swipe") {
-        var dx = curX - startX;
-        if (dx < -THRESHOLD) goPage(1);
-        else if (dx > THRESHOLD) goPage(-1);
+      var dx = curX - startX;
+      var willFlip = wasMode === "swipe" && (dx < -THRESHOLD || dx > THRESHOLD);
+      if (willFlip) {
+        page.style.transition = "";
+        page.style.transform = "";
+        goPage(dx < 0 ? 1 : -1);
+      } else {
+        page.style.transition = "transform 0.22s cubic-bezier(0.4, 0, 0.2, 1)";
+        page.style.transform = "";
+      }
+      if (wasMode === "swipe" && !willFlip) {
+        setTimeout(function () {
+          if (page && page.classList.contains("swipe-tracking") === false) page.style.transition = "";
+        }, 240);
       }
       // двойной тап — сброс масштаба
       var now = Date.now();
@@ -308,7 +363,7 @@
     bindTextSwipe();
   }
 
-  /* --------------------------------------------------------- 2. schemes / stations: pan + pinch zoom */
+  /* --------------------------------------------------------- 2. schemes: pan + pinch zoom */
   function parseTransform(img) {
     var t = (img && img.style && img.style.transform) || "";
     var m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(t);
@@ -467,61 +522,6 @@
     if (viewer) bindStageTouch(viewer.querySelector("#schemeStage"), "zoomLabel");
   }
 
-  function enhanceStations(app) {
-    var view = document.getElementById("stationsView");
-    if (!view) return;
-    var tab = activeTab();
-    var bar = view.querySelector(".station-bar");
-    var lineSwitch = view.querySelector(".line-switch");
-    var lineBtn = lineSwitch && lineSwitch.querySelector(".line-btn.active");
-    if (bar && lineSwitch && !bar.querySelector(".mob-line-picker")) {
-      var lBtn = makePickerButton("mob-line-picker", "Линия",
-        app.esc(lineBtn ? lineBtn.textContent.replace(/^🚇\s*/, "") : (tab && tab.stationLine) || "Выбрать"));
-      bar.insertBefore(lBtn, lineSwitch);
-      lBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        var willOpen = !lineSwitch.classList.contains("mob-open");
-        closeOtherPanels(lineSwitch);
-        lineSwitch.classList.toggle("mob-open", willOpen);
-      });
-      lineSwitch.addEventListener("click", function (ev) {
-        if (ev.target.closest(".line-btn")) {
-          setTimeout(function () { lineSwitch.classList.remove("mob-open"); }, 30);
-        }
-      });
-    }
-    var stationBottom = view.querySelector(".station-bottom");
-    if (stationBottom && !stationBottom.querySelector(".mob-station-picker")) {
-      var name = (tab && tab.stationName) ? tab.stationName : "Выбрать станцию";
-      var sBtn = makePickerButton("mob-station-picker", "Станция", app.esc(name));
-      stationBottom.insertBefore(sBtn, stationBottom.firstChild);
-      sBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        var willOpen = !stationBottom.classList.contains("mob-open");
-        closeOtherPanels(stationBottom);
-        stationBottom.classList.toggle("mob-open", willOpen);
-      });
-      stationBottom.addEventListener("click", function (ev) {
-        if (ev.target.closest(".tra-btn")) {
-          setTimeout(function () { stationBottom.classList.remove("mob-open"); }, 30);
-        }
-      });
-    }
-    var signals = document.getElementById("stationSignals");
-    if (bar && signals && !bar.querySelector(".mob-signals-btn")) {
-      var sigCount = (signals.querySelectorAll("tbody tr") || []).length;
-      var sigBtn = makePickerButton("mob-signals-btn", "Светофоры", sigCount ? sigCount + " объектов" : "нет данных");
-      bar.appendChild(sigBtn);
-      sigBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        var willOpen = !signals.classList.contains("mob-open");
-        closeOtherPanels(signals);
-        signals.classList.toggle("mob-open", willOpen);
-      });
-    }
-    bindStageTouch(document.getElementById("stationStage"), "stationZoom");
-  }
-
   function enhanceFeedback(app) {
     var layout = document.querySelector(".feedback-layout");
     if (!layout) return;
@@ -546,7 +546,6 @@
     if (mainEl) mainEl.classList.toggle("mob-books-open", !!document.querySelector(".book-reader"));
     try { enhanceBooks(app); } catch (e) {}
     try { enhanceSchemes(app); } catch (e) {}
-    try { enhanceStations(app); } catch (e) {}
     try { enhanceFeedback(app); } catch (e) {}
   }
   function scheduleEnhance() {

@@ -6,16 +6,37 @@
   const VK_API_BASE = "https://api.vk.com/method/";
   const VK_API_VERSION = "5.199";
   const VK_TIMEOUT = 4500;
-  function platformName() {
+  // ID сообщества ВКонтакте, которому принадлежит токен из конфига VK.
+  const VK_GROUP_ID = "243219047";
+  const APP_VERSION_FALLBACK = "2.0.22";
+  const DEV_PASS_SALT = "81717_dev_salt_2026";
+  const DEV_PASS_HASH = "8458ac0fc4fddebcbc312e07da2ec58b54274ff5e5b9b7ee83a5ad5207c30d91";
+  const INSTALL_ID_KEY = "metro_android_install_id";
+  const TELEMETRY_KEY = "metro_android_telemetry";
+  function isAndroidApp() {
     try {
-      if (window.Capacitor && typeof window.Capacitor.getPlatform === "function") {
-        const pl = window.Capacitor.getPlatform();
-        if (pl === "android") return "Android APK";
-        if (pl === "ios") return "iOS PWA";
-      }
+      return !!(window.Capacitor && typeof window.Capacitor.getPlatform === "function" && window.Capacitor.getPlatform() === "android");
+    } catch (e) { return false; }
+  }
+  function isIOSDevice() {
+    try {
+      if (window.Capacitor && typeof window.Capacitor.getPlatform === "function" && window.Capacitor.getPlatform() === "ios") return true;
     } catch (e) { }
-    if (/iPad|iPhone|iPod/.test(navigator.userAgent || "")) return "iOS PWA / Web";
+    return /iPad|iPhone|iPod/.test(navigator.userAgent || "");
+  }
+  function platformName() {
+    if (isAndroidApp()) return "Android APK";
+    if (isIOSDevice()) return "iPhone / iOS";
     return "Web";
+  }
+  function platformSignalLabel() {
+    if (isAndroidApp()) return "Android";
+    if (isIOSDevice()) return "iPhone / iOS";
+    return "Веб";
+  }
+  function appVersion() {
+    const b = bundle();
+    return b.version || (b.boot && b.boot.app && b.boot.app.version) || APP_VERSION_FALLBACK;
   }
   function isWebMode() {
     return !(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApkUpdater);
@@ -24,6 +45,124 @@
   // Публичный репозиторий: токен не нужен, запросы идут без авторизации.
   const GITHUB_TOKEN = "";
   let lastFeedbackTime = 0;
+  let installIdMemory = "";
+
+  function randomInstallId() {
+    let hex = "";
+    try {
+      const a = new Uint8Array(3);
+      crypto.getRandomValues(a);
+      for (let i = 0; i < a.length; i++) hex += ("0" + a[i].toString(16)).slice(-2);
+    } catch (e) {
+      for (let i = 0; i < 6; i++) hex += Math.floor(Math.random() * 16).toString(16);
+    }
+    return "M817-" + hex.toUpperCase();
+  }
+  function getInstallId() {
+    try {
+      let id = localStorage.getItem(INSTALL_ID_KEY) || "";
+      if (!/^M817-[0-9A-F]{6}$/.test(id)) {
+        id = randomInstallId();
+        localStorage.setItem(INSTALL_ID_KEY, id);
+      }
+      installIdMemory = id;
+      return id;
+    } catch (e) {
+      if (!/^M817-[0-9A-F]{6}$/.test(installIdMemory)) installIdMemory = randomInstallId();
+      return installIdMemory;
+    }
+  }
+  function localDayString(ts) {
+    const d = ts ? new Date(ts * 1000) : new Date();
+    const y = d.getFullYear();
+    const m = ("0" + (d.getMonth() + 1)).slice(-2);
+    const day = ("0" + d.getDate()).slice(-2);
+    return y + "-" + m + "-" + day;
+  }
+  async function sendTelemetry(force) {
+    let stored = {};
+    try { stored = JSON.parse(localStorage.getItem(TELEMETRY_KEY) || "{}") || {}; } catch (e) { stored = {}; }
+    const today = localDayString();
+    const first = !stored.first_sent;
+    if (!force && !first && stored.last_ping_day === today) return false;
+    const tag = first ? "[СТАРТ]" : "[АКТИВ]";
+    const msg = tag + " Метро 81-717 v" + appVersion() + " · ID: " + getInstallId() + " · " + platformSignalLabel();
+    const ok = await vkSend(msg);
+    if (ok) {
+      stored.first_sent = true;
+      stored.last_ping_day = today;
+      try { localStorage.setItem(TELEMETRY_KEY, JSON.stringify(stored)); } catch (e) { }
+    }
+    return ok;
+  }
+  let telemetryScheduled = false;
+  function scheduleTelemetry() {
+    if (telemetryScheduled) return;
+    telemetryScheduled = true;
+    setTimeout(function () { sendTelemetry(false).catch(function () { }); }, 1800);
+  }
+  async function sha256Hex(text) {
+    try {
+      if (window.crypto && crypto.subtle && window.TextEncoder) {
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+        const arr = new Uint8Array(buf);
+        let out = "";
+        for (let i = 0; i < arr.length; i++) out += ("0" + arr[i].toString(16)).slice(-2);
+        return out;
+      }
+    } catch (e) { }
+    return null;
+  }
+  async function verifyDevPassword(pwd) {
+    const hash = await sha256Hex(DEV_PASS_SALT + String(pwd || "").trim());
+    return !!hash && hash === DEV_PASS_HASH;
+  }
+  async function vkDashboardStats() {
+    const stats = { ok: false, users_total: 0, active_today: 0, active_7d: 0,
+      pc_total: 0, phone_total: 0, versions: {}, recent: [] };
+    try {
+      const uid = await vkResolveUserId(VK_TRG);
+      const data = await vkApiCall("messages.getHistory", { user_id: uid, count: 200 });
+      const hist = (data && data.response) ? data.response : (data || {});
+      const items = hist.items || [];
+      const users = {};
+      const todayStr = localDayString();
+      const weekCutoff = Math.floor(Date.now() / 1000) - 7 * 86400;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const txt = String(it.text || "");
+        const m = /\[(?:СТАРТ|АКТИВ)\]\s+.*?v([0-9.]+)\s+·\s+ID:\s+(M817-[0-9A-F]+)/i.exec(txt);
+        if (!m) continue;
+        const ver = m[1];
+        const iid = m[2].toUpperCase();
+        const low = txt.toLowerCase();
+        let device = "unknown";
+        if (low.indexOf("windows пк") >= 0 || /(^|[^A-Za-zА-Яа-яЁё])ПК([^A-Za-zА-Яа-яЁё]|$)/.test(txt)) device = "pc";
+        else if (low.indexOf("android") >= 0 || low.indexOf("iphone") >= 0 || low.indexOf("ios") >= 0) device = "phone";
+        const ts = parseInt(it.date, 10) || 0;
+        const day = ts ? localDayString(ts) : "";
+        const prev = users[iid];
+        if (!prev || ts > prev.ts) users[iid] = { id: iid, ver: ver, ts: ts, day: day, device: device };
+      }
+      const vers = {};
+      let actToday = 0, act7d = 0, pcTotal = 0, phoneTotal = 0;
+      Object.keys(users).forEach(function (k) {
+        const u = users[k];
+        vers[u.ver] = (vers[u.ver] || 0) + 1;
+        if (u.device === "pc") pcTotal++;
+        else if (u.device === "phone") phoneTotal++;
+        if (u.day === todayStr) actToday++;
+        if (u.ts >= weekCutoff) act7d++;
+      });
+      const recent = Object.keys(users).map(function (k) { return users[k]; })
+        .sort(function (a, b) { return b.ts - a.ts; }).slice(0, 20);
+      return { ok: true, users_total: Object.keys(users).length, active_today: actToday,
+        active_7d: act7d, pc_total: pcTotal, phone_total: phoneTotal, versions: vers, recent: recent };
+    } catch (e) {
+      stats.error = String((e && e.message) || e || "ошибка VK");
+      return stats;
+    }
+  }
 
   function versionTuple(value) {
     const nums = String(value || "").match(/\d+/g) || [];
@@ -209,6 +348,21 @@
     return (cache[docId] = (r || []).map((it, i) => ({ n: +(it.n || i + 1), image: "data/" + String(it.image || "").replace(/^\/+/, ""), text: it.text || "" })));
   }
 
+  function ticketAnswerText(a) {
+    if (!a) return "";
+    if (typeof a === "string") return a;
+    const parts = [];
+    if (a.x) parts.push(String(a.x));
+    if (a.b) parts.push(String(a.b));
+    if (Array.isArray(a.rows)) {
+      for (const row of a.rows) {
+        if (Array.isArray(row)) parts.push(row.join(" "));
+        else if (row != null) parts.push(String(row));
+      }
+    }
+    return parts.join(" ");
+  }
+
   const _searchCache = { entries: null, promise: null };
   async function buildSearchEntries() {
     const entries = [];
@@ -221,13 +375,6 @@
         entries.push({ kind: "scheme", kind_label: "Схемы", title: (section.title || "") + " — " + (mode.title || ""), sub: mode.subtitle || "", text: text, target: { section: section.id, mode: mode.id } });
       }
     }
-    for (const line of (boot.stations || [])) {
-      for (const station of (line.stations || [])) {
-        const sigText = (station.signals || []).map(function (row) { return (row || []).join(" "); }).join("\n");
-        let text = ((station.text || "") + "\n" + sigText).replace(/\[DRAWING_ONLY\]/gi, " ");
-        entries.push({ kind: "station", kind_label: "Станции", title: station.name, sub: line.name, text: text, target: { line: line.name, name: station.name, image: station.image } });
-      }
-    }
     let tickets = {};
     try { tickets = await rawApi.tickets(); } catch (e) { tickets = bundle().tickets || {}; }
     tickets = tickets || bundle().tickets || {};
@@ -235,7 +382,7 @@
       for (const ticket of (cls.tickets || [])) {
         for (let qi = 0; qi < ((ticket.questions || []).length); qi++) {
           const qa = ticket.questions[qi] || {};
-          const answers = ((qa.a || []).map(function (a) { return a && a.x; })).join(" ");
+          const answers = ((qa.a || []).map(ticketAnswerText)).join(" ");
           const q = String(qa.q || "").replace(/\[DRAWING_ONLY\]/gi, " ");
           const ans = String(answers || "").replace(/\[DRAWING_ONLY\]/gi, " ");
           entries.push({ kind: "ticket", kind_label: "Билеты", title: "Билет " + ticket.n + " · " + cls.name, sub: q, text: q + "\n" + ans, target: { class_id: cls.id, ticket: ticket.n, question: qi } });
@@ -252,6 +399,29 @@
         let text = String(page.text || "").replace(/\[DRAWING_ONLY\]/gi, " ");
         if (!text.trim()) continue;
         entries.push({ kind: "book", kind_label: "Учебники", title: (book.short || book.title || id) + " — стр. " + page.n, sub: book.title || id, text: text, target: { doc: id, page: page.n } });
+      }
+    }
+    let faults = null;
+    try { faults = await (await fetch("data/faults.json")).json(); } catch (e) { faults = null; }
+    if (faults && typeof faults === "object") {
+      const branches = [["v5", "81-717.5 (.5)"], ["v6", "81-717.6 (.6)"]];
+      for (const br of branches) {
+        const list = Array.isArray(faults[br[0]]) ? faults[br[0]] : [];
+        for (const sec of list) {
+          const entriesList = Array.isArray(sec.entries) ? sec.entries : [];
+          for (let ei = 0; ei < entriesList.length; ei++) {
+            const en = entriesList[ei] || {};
+            const acts = Array.isArray(en.actions) ? en.actions : [];
+            const text = [en.condition || "", en.subheading || "", acts.join("\n")].join("\n").replace(/\[DRAWING_ONLY\]/gi, " ");
+            entries.push({
+              kind: "fault", kind_label: "Неисправности",
+              title: (sec.title || "Неисправность") + " — " + (en.condition || ""),
+              sub: br[1] + (en.subheading ? " · " + en.subheading : ""),
+              text: text,
+              target: { branch: br[0], section: sec.id, entry: ei }
+            });
+          }
+        }
       }
     }
     return entries;
@@ -305,14 +475,25 @@
   const rawApi = {
     async bootstrap() {
       const b = bundle();
-      const boot = Object.assign({ app: { version: b.version || "2.0.20", build: "Android APK" } }, b.boot || {});
-      boot.app = Object.assign({}, boot.app, { version: b.version || "2.0.20", build: "Android APK", frozen: false });
-      if (!boot.stats) {
-        const sc = (boot.sections || []).reduce((s, x) => s + ((x.modes || []).length), 0);
-        const st = (boot.stations || []).reduce((s, x) => s + ((x.stations || []).length), 0);
-        const tk = ((b.tickets && b.tickets.classes) || []).reduce((s, c) => s + ((c.tickets || []).length), 0);
-        boot.stats = { schemes: sc, stations: st, tickets: tk };
-      }
+      const version = b.version || APP_VERSION_FALLBACK;
+      const boot = Object.assign({ app: { version: version, build: "Android APK" } }, b.boot || {});
+      if (boot.stations) delete boot.stations;
+      boot.app = Object.assign({}, boot.app, {
+        version: version,
+        build: isWebMode() ? (isIOSDevice() ? "iOS PWA" : "Web") : "Android APK",
+        frozen: false
+      });
+      boot.feedback_categories = (boot.feedback_categories || []).filter(function (cat) {
+        return !/ТРА|светофор/i.test(String(cat || ""));
+      });
+      const stats = Object.assign({}, boot.stats || {});
+      delete stats.stations;
+      const sc = (boot.sections || []).reduce(function (sum, x) { return sum + ((x.modes || []).length); }, 0);
+      const tk = ((b.tickets && b.tickets.classes) || []).reduce(function (sum, c) { return sum + ((c.tickets || []).length); }, 0);
+      stats.schemes = sc;
+      stats.tickets = tk;
+      stats.books = (boot.books || []).length || stats.books || 7;
+      boot.stats = stats;
       boot.tests_unlocked = isUnlocked();
       return boot;
     },
@@ -330,7 +511,7 @@
     async check_update() {
       try {
         const b = bundle();
-        const current = b.version || "2.0.20";
+        const current = b.version || APP_VERSION_FALLBACK;
         if (isWebMode()) {
           return { ok: true, available: false, current: current, latest: current, web: true, message: "Веб-версия iOS PWA" };
         }
@@ -492,8 +673,57 @@
       }
       return { ok: true };
     },
+    async dev_verify_password(pwd) {
+      const ok = await verifyDevPassword(pwd);
+      return ok ? { ok: true } : { ok: false, message: "Неверный пароль разработчика" };
+    },
+    async dev_get_dashboard(pwd) {
+      const ok = await verifyDevPassword(pwd);
+      if (!ok) return { ok: false, message: "Неверный пароль разработчика" };
+      const vk = await vkDashboardStats();
+      let logs = "";
+      try { logs = localStorage.getItem("metro_android_dev_logs") || ""; } catch (e) { }
+      return {
+        ok: true,
+        local_id: getInstallId(),
+        version: appVersion(),
+        vk: vk,
+        logs: logs
+      };
+    },
+    async dev_force_ping(pwd) {
+      const ok = await verifyDevPassword(pwd);
+      if (!ok) return { ok: false, message: "Неверный пароль разработчика" };
+      let sent = false;
+      try { sent = await sendTelemetry(true); } catch (e) { }
+      return { ok: true, sent: !!sent };
+    },
+    async dev_diag_connections(pwd) {
+      const ok = await verifyDevPassword(pwd);
+      if (!ok) return { ok: false, message: "Неверный пароль разработчика" };
+      let vk = "ошибка";
+      try { await vkResolveUserId(VK_TRG); vk = "OK"; } catch (e) { vk = "ошибка: " + ((e && e.message) || e); }
+      let github = "ошибка";
+      try {
+        await httpJson("https://api.github.com/repos/" + GITHUB_REPO_DEFAULT + "/releases/latest",
+          { method: "GET", headers: { "Accept": "application/vnd.github+json", "User-Agent": "Metro81-717-Android" } }, 7000);
+        github = "OK";
+      } catch (e) { github = "ошибка: " + ((e && e.message) || e); }
+      return { ok: true, diag: { vk: vk, github: github } };
+    },
+    async dev_clear_logs(pwd) {
+      const ok = await verifyDevPassword(pwd);
+      if (!ok) return { ok: false, message: "Неверный пароль разработчика" };
+      try { localStorage.removeItem("metro_android_dev_logs"); } catch (e) { }
+      return { ok: true };
+    },
+    async dev_prepare_release() { return { ok: false, message: "Недоступно в мобильной версии" }; },
+    async dev_encrypt_mtest() { return { ok: false, message: "Недоступно в мобильной версии" }; },
+    async dev_sandbox_mode() { return { ok: false, message: "Недоступно в мобильной версии" }; },
+    async dev_set_rank_preset() { return { ok: false, message: "Недоступно в мобильной версии" }; },
+    async dev_open_state_dir() { return { ok: true }; },
     async report_js_error(m, st) {
-      const ver = bundle().version || "2.0.20";
+      const ver = bundle().version || APP_VERSION_FALLBACK;
       let clean = String(m || "");
       if (st) clean += "\n" + String(st);
       clean = clean.replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, "<USER>").trim().slice(0, 1200);
@@ -511,7 +741,7 @@
       const object = String(payload.object || "").trim();
       const description = String(payload.description || "").trim();
       const contact = String(payload.contact || "").trim();
-      const CATS = ["Ошибка в светофорах / ТРА", "Ошибка на схеме / в учебнике", "Идея / Новая функция", "Ошибка в работе программы"];
+      const CATS = ["Ошибка на схеме / в учебнике", "Идея / Новая функция", "Ошибка в работе программы"];
       if (category && CATS.indexOf(category) < 0) {
         return { ok: false, message: "Выберите категорию обращения" };
       }
@@ -523,12 +753,26 @@
         const left = Math.ceil((30000 - (now - lastFeedbackTime)) / 1000);
         return { ok: false, message: "Подождите " + left + " с перед новой отправкой" };
       }
-      const msg = "🚇 Новое обращение из «Метро 81-717» v2\n" +
+      const msg = "🚇 Новое обращение из «Метро 81-717» v" + appVersion() + "\n" +
         "📱 Платформа: " + platformName() + "\n" +
         "📌 Категория: " + category + "\n" +
         "📍 Объект: " + object + "\n" +
         "📝 Описание:\n" + description + "\n" +
         "👤 Отправитель: " + contact;
+      if (isWebMode()) {
+        const url = "https://vk.com/im?sel=-" + VK_GROUP_ID + "&text=" + encodeURIComponent(msg);
+        let opened = false;
+        try {
+          const win = window.open(url, "_blank");
+          opened = !!win;
+        } catch (e) { }
+        if (!opened) {
+          try { window.location.href = url; opened = true; } catch (e2) { }
+        }
+        if (!opened) return { ok: false, message: "Не удалось открыть диалог ВКонтакте" };
+        lastFeedbackTime = now;
+        return { ok: true, message: "Открываю диалог ВКонтакте…" };
+      }
       const ok = await vkSend(msg);
       if (ok) {
         lastFeedbackTime = now;
@@ -539,5 +783,9 @@
   };
 
   window.pywebview = { api: new Proxy(rawApi, { get: (t, p) => p in t ? t[p] : async () => ({ ok: true }) }) };
-  window.addEventListener("DOMContentLoaded", () => setTimeout(() => window.dispatchEvent(new Event("pywebviewready")), 30));
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(() => window.dispatchEvent(new Event("pywebviewready")), 30);
+    setTimeout(scheduleTelemetry, 200);
+  });
+  if (document.readyState !== "loading") setTimeout(scheduleTelemetry, 1200);
 })();

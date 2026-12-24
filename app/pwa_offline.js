@@ -1,12 +1,12 @@
 /* НОМЕРНОЙ — Метро 81-717 · фоновая загрузка изображений для офлайн-работы (iOS PWA)
-   Схемы, ТРА, сканы учебников и плакаты сохраняются в кэш после первого запуска. */
+   Схемы, сканы учебников, неисправности и плакаты сохраняются в кэш после первого запуска. */
 (function () {
   "use strict";
 
   if (!("serviceWorker" in navigator) || !("caches" in window)) return;
 
   // Должно совпадать с VERSION в sw.js.
-  var SW_VERSION = "2.0.19-ios2";
+  var SW_VERSION = "2.0.22-ios";
   var CACHE_NAME = "metro81717-img-" + SW_VERSION;
   var READY_KEY = "metro_ios_offline_ready_" + SW_VERSION;
   var CONCURRENCY = 4;
