@@ -1,7 +1,7 @@
 /* ============================================================
    Неисправности · v2.0.24
    ============================================================ */
-.faults-view { max-width: 1440px; margin: 0 auto; width: 100%; }
+.faults-view { max-width: 1400px; margin: 0 auto; width: 100%; }
 .faults-header { margin-bottom: 12px; }
 .faults-header .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .faults-header .page-head h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.4px; color: #f8fafc; }
@@ -22,7 +22,7 @@
 .faults-intro summary { cursor: pointer; color: #60a5fa; font-weight: 600; }
 .faults-intro p { margin: 8px 0 0; color: #94a3b8; line-height: 1.5; }
 
-.faults-layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+.faults-layout { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 16px; align-items: start; }
 .faults-sidebar { border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; background: #111827; padding: 12px; }
 .faults-group-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #64748b; font-weight: 700; margin: 12px 0 6px; }
 .faults-group-label:first-child { margin-top: 0; }
@@ -30,19 +30,19 @@
 .faults-theme-row:hover { background: rgba(255,255,255,0.04); }
 .faults-theme-row.active { background: rgba(59,130,246,0.12); border-color: rgba(59,130,246,0.45); }
 .faults-theme-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.faults-count { flex: 0 0 auto; min-width: 24px; height: 22px; display: grid; place-items: center; border-radius: 999px; background: rgba(255,255,255,0.06); color: #94a3b8; font-size: 11px; font-weight: 700; }
+.faults-page { flex: 0 0 auto; color: #64748b; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .faults-theme-row.active .faults-count { background: rgba(59,130,246,0.18); color: #93c5fd; }
 
-.faults-detail { min-width: 0; }
+.faults-detail { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .faults-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .faults-detail-head h2 { margin: 0; font-size: 20px; color: #f8fafc; }
 .faults-detail-head.editing { align-items: flex-start; }
 .faults-cards { display: flex; flex-direction: column; gap: 12px; }
-.faults-card { border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; background: #111827; padding: 16px; }
+.faults-card { border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; background: #111827; padding: 16px; box-sizing: border-box; max-width: 100%; min-width: 0; }
 .faults-card-title { margin: 0 0 10px; font-size: 16px; line-height: 1.45; color: #f8fafc; font-weight: 700; overflow-wrap: anywhere; }
 .faults-subhead { display: inline-block; margin-bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(245,158,11,.12); color: #fbbf24; font-size: 11px; font-weight: 600; }
 .faults-actions { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.faults-actions li { display: flex; gap: 10px; align-items: flex-start; color: #e2e8f0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; word-break: break-word; }
+.faults-actions li { display: flex; gap: 10px; align-items: flex-start; color: #e2e8f0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; min-width: 0; }
 .faults-step-num { flex: 0 0 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(59,130,246,0.14); color: #93c5fd; font-size: 11px; font-weight: 800; margin-top: 2px; }
 .hl-branch { display: inline-block; padding: 1px 7px; border-radius: 6px; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.35); color: #93c5fd; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .faults-back-row { display: none; margin-bottom: 8px; }
@@ -79,4 +79,7 @@
   .faults-detail-head h2 { font-size: 18px; }
   .faults-card-title { font-size: 16px; }
   .faults-actions li { font-size: 15px; line-height: 1.55; }
+  .faults-card, .faults-detail, .faults-layout { max-width: 100%; box-sizing: border-box; }
+  .faults-card-title, .faults-actions li, .faults-step-num { overflow-wrap: anywhere; word-break: break-word; }
+  .faults-back-row button { width: auto; }
 }

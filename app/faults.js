@@ -19,12 +19,6 @@
   };
   var saveTimer = null;
 
-  var GROUPS = [
-    { title: "Пневматика и тормоза", sections: ["leak-cab", "leak-not-cab", "pneumo-brake", "vz1", "vz2", "nm-mk", "nm-no-mk"] },
-    { title: "Электрика и РП", sections: ["rp", "contact-rail", "kv"] },
-    { title: "Двери", sections: ["door-signal", "door-control", "door-play"] },
-    { title: "АРС и движение", sections: ["ars", "self-run", "resistance"] }
-  ];
 
   function esc(v) {
     return String(v == null ? "" : v)
@@ -149,28 +143,15 @@
     }
     return list[0];
   }
-  function groupSections(branch, q) {
+    function renderLeftList(branch, q) {
     var list = filteredSections(branch, q);
-    var byId = {};
-    list.forEach(function (sec) { byId[sec.id] = sec; });
-    return GROUPS.map(function (group) {
-      var sections = group.sections.map(function (id) { return byId[id]; }).filter(Boolean);
-      return { title: group.title, sections: sections };
-    }).filter(function (group) { return group.sections.length; });
-  }
-
-  function renderLeftList(branch, q) {
-    var groups = groupSections(branch, q);
-    if (!groups.length) return '<div class="faults-empty small">Ничего не найдено</div>';
+    if (!list.length) return '<div class="faults-empty small">Ничего не найдено</div>';
     var activeId = ui.openSection || (getSections(branch)[0] ? getSections(branch)[0].id : null);
-    return groups.map(function (group) {
-      return '<div class="faults-group-label">' + esc(group.title) + '</div>' +
-        group.sections.map(function (sec) {
-          return '<button type="button" class="faults-theme-row' + (sec.id === activeId ? " active" : "") + '" data-fault-open="' + esc(sec.id) + '">' +
-            '<span class="faults-theme-title">' + esc(sec.title || "Без названия") + '</span>' +
-            '<span class="faults-count">' + (sec.entries || []).length + '</span>' +
-          '</button>';
-        }).join("");
+    return list.map(function (sec) {
+      return '<button type="button" class="faults-theme-row' + (sec.id === activeId ? " active" : "") + '" data-fault-open="' + esc(sec.id) + '">' +
+        '<span class="faults-theme-title">' + esc(sec.title || "Без названия") + '</span>' +
+        '<span class="faults-page">стр. ' + esc(sec.pages || "") + '</span>' +
+      '</button>';
     }).join("");
   }
 
@@ -245,7 +226,7 @@
     return '<div class="faults-layout' + (hasOpen ? " faults-has-open" : " faults-list-only") + '">' +
       '<aside class="faults-sidebar">' + renderLeftList(branch, q) + '</aside>' +
       '<section class="faults-detail">' +
-        (hasOpen ? '<div class="faults-back-row"><button type="button" class="btn ghost small" data-fault-back="1">← Назад к списку</button></div>' : "") +
+        (hasOpen ? '<div class="faults-back-row"><button type="button" class="btn ghost small" data-fault-back="1">← К оглавлению</button></div>' : "") +
         detail +
       '</section></div>';
   }
@@ -445,7 +426,7 @@
   }
 
   function renderShell() {
-    return '<div class="view-inner malfunctions-view" id="faultsRoot"><div class="loading-line"><span class="spinner small"></span>Загрузка справочника…</div></div>';
+    return '<div class="view-inner malfunctions-view faults-view" id="faultsRoot"><div class="loading-line"><span class="spinner small"></span>Загрузка справочника…</div></div>';
   }
 
   function init(tab) {
