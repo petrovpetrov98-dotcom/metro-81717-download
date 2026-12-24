@@ -166,12 +166,10 @@
       '</article>';
     }
     var flash = (ui.highlightEntry === idx && ui._highlightId === sec.id) ? " faults-flash" : "";
-    var sub = entry.subheading ? '<div class="faults-subhead">' + esc(entry.subheading) + '</div>' : "";
     var actions = (entry.actions || []).map(function (a, i) {
       return '<li><span class="faults-step-num">' + (i + 1) + '</span><span>' + markTerms(a) + '</span></li>';
     }).join("");
     return '<article class="faults-card' + flash + '">' +
-      sub +
       '<h3 class="faults-card-title">' + markTerms(entry.condition || "Без условия") + '</h3>' +
       '<ul class="faults-actions">' + (actions || '<li><span class="faults-step-num">—</span><span>Нет действий</span></li>') + '</ul>' +
     '</article>';

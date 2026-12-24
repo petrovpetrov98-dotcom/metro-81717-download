@@ -325,11 +325,12 @@
   }
   function bookById(id) {
     if (!state.boot) return null;
-    return state.boot.books.find((b) => b.id === id) || null;
+    const books = (state.boot && Array.isArray(state.boot.books)) ? state.boot.books : [];
+    return books.find((b) => b.id === id) || null;
   }
   function ensureBookOpen(tab) {
     if (!tab || tab.section !== "books") return;
-    const books = (state.boot && state.boot.books) || [];
+    const books = (state.boot && Array.isArray(state.boot.books)) ? state.boot.books : [];
     if (!books.length) return;
     if (!tab.bookDoc || !bookById(tab.bookDoc)) {
       tab.bookDoc = books[0].id;
@@ -347,7 +348,7 @@
     rememberScroll();
     tab.section = section;
     if (section === "books") {
-      const books = (state.boot && state.boot.books) || [];
+      const books = (state.boot && Array.isArray(state.boot.books)) ? state.boot.books : [];
       tab.bookDoc = books.length ? books[0].id : null;
       tab.bookPage = 1;
       tab.bookZoom = 1;
