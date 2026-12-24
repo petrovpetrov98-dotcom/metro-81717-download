@@ -6,7 +6,7 @@
   if (!("serviceWorker" in navigator) || !("caches" in window)) return;
 
   // Должно совпадать с VERSION в sw.js.
-  var SW_VERSION = "2.0.23-ios";
+  var SW_VERSION = "2.0.24-ios";
   var CACHE_NAME = "metro81717-img-" + SW_VERSION;
   var READY_KEY = "metro_ios_offline_ready_" + SW_VERSION;
   var CONCURRENCY = 4;

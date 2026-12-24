@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 · v2.0.23 — модуль «Неисправности»
+   Метро 81-717 · v2.0.24 — модуль «Неисправности»
    Базовые данные: data/faults.json (v5 / v6), правки — localStorage.
    ============================================================ */
 (function () {
@@ -13,21 +13,17 @@
     branch: "v5",
     query: "",
     openSection: null,
-    openGroup: null,
     edit: false,
     highlightEntry: null,
     status: ""
   };
   var saveTimer = null;
 
-  var GROUP_DEFS = [
-    { id: "tm", title: "1. Утечки воздуха из ТМ", color: "#ef4444", sections: ["leak-cab", "leak-not-cab"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'></circle><path d='M12 7v5l3 2'></path><path d='M4 12h2M18 12h2M12 4v2M12 18v2'></path></svg>" },
-    { id: "nm", title: "2. Утечки из напорной магистрали (НМ)", color: "#f97316", sections: ["nm-mk", "nm-no-mk"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='8' width='12' height='8' rx='2'></rect><path d='M15 12h4l2 3v1h-6'></path><circle cx='7' cy='18' r='2'></circle><circle cx='19' cy='18' r='2'></circle><path d='M6 8V5h4v3'></path></svg>" },
-    { id: "pneumo", title: "3. Пневматические тормоза и ВЗ", color: "#eab308", sections: ["pneumo-brake", "vz1", "vz2"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='8'></circle><path d='M8 12h8M12 8v8'></path><path d='M5 5l2 2M17 17l2 2'></path></svg>" },
-    { id: "rp", title: "4. Срабатывание РП и защита", color: "#3b82f6", sections: ["rp"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M13 2L4 14h6l-1 8 9-12h-6l1-8z'></path></svg>" },
-    { id: "kv", title: "5. Высокое напряжение и цепи управления (КВ)", color: "#06b6d4", sections: ["contact-rail", "kv"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M4 12h16'></path><circle cx='7' cy='12' r='2'></circle><circle cx='17' cy='12' r='2'></circle><path d='M12 4v4M12 16v4'></path></svg>" },
-    { id: "doors", title: "6. Двери и сигнализация", color: "#a855f7", sections: ["door-signal", "door-control", "door-play"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M6 4v16M18 4v16'></path><path d='M6 12h12'></path><path d='M9 8h6M9 16h6'></path></svg>" },
-    { id: "ars", title: "7. АРС, АЛС и движение поезда", color: "#10b981", sections: ["ars", "self-run", "resistance"], icon: "<svg viewBox='0 0 24 24' width='22' height='22' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='11' width='18' height='7' rx='2'></rect><circle cx='7' cy='19' r='2'></circle><circle cx='17' cy='19' r='2'></circle><path d='M5 11V8h4v3M13 11V7h3l2 4'></path></svg>" }
+  var GROUPS = [
+    { title: "Пневматика и тормоза", sections: ["leak-cab", "leak-not-cab", "pneumo-brake", "vz1", "vz2", "nm-mk", "nm-no-mk"] },
+    { title: "Электрика и РП", sections: ["rp", "contact-rail", "kv"] },
+    { title: "Двери", sections: ["door-signal", "door-control", "door-play"] },
+    { title: "АРС и движение", sections: ["ars", "self-run", "resistance"] }
   ];
 
   function esc(v) {
@@ -128,186 +124,130 @@
   }
   function markTerms(text) {
     var s = esc(text);
-    s = s.replace(/Утечка не прекратилась/g, '<span class="hl-red">Утечка не прекратилась</span>');
-    s = s.replace(/Утечка прекратилась/g, '<span class="hl-green">Утечка прекратилась</span>');
-    s = s.replace(/Не горит «ЛВД»/g, '<span class="hl-red">Не горит «ЛВД»</span>');
-    s = s.replace(/Горит «ЛВД»/g, '<span class="hl-green">Горит «ЛВД»</span>');
-    s = s.replace(/Не горит ЛВ/g, '<span class="hl-red">Не горит ЛВ</span>');
-    s = s.replace(/Горит ЛВ/g, '<span class="hl-green">Горит ЛВ</span>');
+    s = s.replace(/Утечка не прекратилась/g, '<span class="hl-branch">Утечка не прекратилась</span>');
+    s = s.replace(/Утечка прекратилась/g, '<span class="hl-branch">Утечка прекратилась</span>');
+    s = s.replace(/Не горит «ЛВД»/g, '<span class="hl-branch">Не горит «ЛВД»</span>');
+    s = s.replace(/Горит «ЛВД»/g, '<span class="hl-branch">Горит «ЛВД»</span>');
+    s = s.replace(/Не горит ЛВ/g, '<span class="hl-branch">Не горит ЛВ</span>');
+    s = s.replace(/Горит ЛВ/g, '<span class="hl-branch">Горит ЛВ</span>');
     return s;
   }
 
-  function buildGroups(branch, q) {
+  function filteredSections(branch, q) {
     var list = getSections(branch);
+    if (!q) return list;
+    return list.filter(function (sec) {
+      if ((sec.title || "").toLowerCase().indexOf(q.toLowerCase()) >= 0) return true;
+      return (sec.entries || []).some(function (entry) { return matches(sec, entry, q); });
+    });
+  }
+  function selectedSection(branch) {
+    var list = getSections(branch);
+    if (!list.length) return null;
+    if (ui.openSection) {
+      for (var i = 0; i < list.length; i++) if (list[i].id === ui.openSection) return list[i];
+    }
+    return list[0];
+  }
+  function groupSections(branch, q) {
+    var list = filteredSections(branch, q);
     var byId = {};
     list.forEach(function (sec) { byId[sec.id] = sec; });
-    var used = {};
-    var groups = GROUP_DEFS.map(function (def) {
-      return { id: def.id, title: def.title, color: def.color, icon: def.icon, sections: [] };
-    });
-    GROUP_DEFS.forEach(function (def, gi) {
-      def.sections.forEach(function (id) {
-        var sec = byId[id];
-        if (!sec || used[id]) return;
-        var entries = (sec.entries || []).filter(function (entry) { return matches(sec, entry, q || ""); });
-        if (q && !entries.length && !(sec.title || "").toLowerCase().indexOf((q || "").toLowerCase()) >= 0) return;
-        var filteredSec = clone(sec);
-        filteredSec.entries = q ? entries : (sec.entries || []);
-        groups[gi].sections.push(filteredSec);
-        used[id] = true;
-      });
-    });
-    list.forEach(function (sec) {
-      if (used[sec.id]) return;
-      var entries = (sec.entries || []).filter(function (entry) { return matches(sec, entry, q || ""); });
-      if (q && !entries.length && !(sec.title || "").toLowerCase().indexOf((q || "").toLowerCase()) >= 0) return;
-      var filteredSec = clone(sec);
-      filteredSec.entries = q ? entries : (sec.entries || []);
-      groups[groups.length - 1].sections.push(filteredSec);
-      used[sec.id] = true;
-    });
-    if (q) {
-      groups = groups.filter(function (g) { return g.sections.length; });
-    }
-    return groups;
+    return GROUPS.map(function (group) {
+      var sections = group.sections.map(function (id) { return byId[id]; }).filter(Boolean);
+      return { title: group.title, sections: sections };
+    }).filter(function (group) { return group.sections.length; });
   }
 
-  function renderEntryLink(sec, entry, idx) {
-    var sub = entry.subheading ? '<span class="faults-entry-sub">' + esc(entry.subheading) + '</span>' : "";
-    return '<button type="button" class="faults-entry-link" data-fault-open="' + esc(sec.id) + '" data-fault-entry="' + idx + '">' +
-      sub + '<span class="faults-entry-cond">' + esc(entry.condition || "Без условия") + '</span></button>';
-  }
-
-  function renderGroup(group) {
-    var entriesCount = countEntries(group.sections);
-    var body = group.sections.map(function (sec) {
-      var entries = sec.entries || [];
-      var items = entries.map(function (entry, idx) { return renderEntryLink(sec, entry, idx); }).join("");
-      if (!items) items = '<div class="tiny muted">В разделе пока нет пунктов.</div>';
-      return '<div class="faults-group-section">' +
-        '<div class="faults-group-section-head"><span>' + esc(sec.title || "Без названия") + '</span><span class="tiny muted">' + pluralEntries(entries.length) + '</span></div>' +
-        '<div class="faults-group-entries">' + items + '</div></div>';
+  function renderLeftList(branch, q) {
+    var groups = groupSections(branch, q);
+    if (!groups.length) return '<div class="faults-empty small">Ничего не найдено</div>';
+    var activeId = ui.openSection || (getSections(branch)[0] ? getSections(branch)[0].id : null);
+    return groups.map(function (group) {
+      return '<div class="faults-group-label">' + esc(group.title) + '</div>' +
+        group.sections.map(function (sec) {
+          return '<button type="button" class="faults-theme-row' + (sec.id === activeId ? " active" : "") + '" data-fault-open="' + esc(sec.id) + '">' +
+            '<span class="faults-theme-title">' + esc(sec.title || "Без названия") + '</span>' +
+            '<span class="faults-count">' + (sec.entries || []).length + '</span>' +
+          '</button>';
+        }).join("");
     }).join("");
-    if (!body) body = '<div class="empty small"><p>В блоке пока нет тем.</p></div>';
-    return '<article class="faults-group" style="--group-color:' + group.color + '">' +
-      '<header class="faults-group-head" data-fault-toggle-group="' + esc(group.id) + '">' +
-        '<span class="faults-group-icon">' + group.icon + '</span>' +
-        '<div class="faults-group-main"><h3>' + esc(group.title) + '</h3><span>' + group.sections.length + ' тем · ' + pluralEntries(entriesCount) + '</span></div>' +
-        '<span class="faults-group-count">' + entriesCount + '</span>' +
-        '<span class="faults-group-chevron" aria-hidden="true">›</span>' +
-      '</header>' +
-      '<div class="faults-group-body">' + body + '</div></article>';
   }
 
-  function renderGroups(branch, q) {
-    var groups = buildGroups(branch, q);
-    if (!groups.length) return '<div class="empty"><h3>Ничего не найдено</h3><p>Попробуйте другой симптом: «двери», «давление», «ЛКВД», «РП», «АРС».</p></div>';
-    return '<div class="faults-groups">' + groups.map(renderGroup).join("") + '</div>';
-  }
-
-  function renderTable(sec, entries, branch, edit) {
+  function renderEntry(sec, entry, idx, edit, branch) {
     var secIdx = sectionIndex(branch, sec.id);
-    var rows = entries.map(function (entry, ei) {
-      var idx = entry.__idx;
-      if (edit) {
-        return '<tr class="fault-row editing" data-entry-row="' + idx + '">' +
-          '<td class="fault-cond">' +
-            '<input class="fault-input" data-fault-field="subheading" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Подзаголовок (если есть)" value="' + esc(entry.subheading || "") + '">' +
-            '<textarea class="fault-input" rows="3" data-fault-field="condition" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Условие / признак неисправности">' + esc(entry.condition || "") + '</textarea>' +
-          '</td>' +
-          '<td class="fault-actions">' +
-            '<textarea class="fault-input" rows="6" data-fault-field="actions" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Действия машиниста — по одному пункту на строку">' + esc(textOfActions(entry.actions)) + '</textarea>' +
-            '<div class="fault-row-tools"><button type="button" class="btn ghost small danger" data-fault-del-entry="' + idx + '" data-s="' + secIdx + '">Удалить пункт</button></div>' +
-          '</td></tr>';
-      }
-      var actions = (entry.actions || []).map(function (a) { return "<li>" + markTerms(a) + "</li>"; }).join("");
-      var mobileActions = (entry.actions || []).map(function (a) { return "<li>" + markTerms(a) + "</li>"; }).join("");
-      var sub = entry.subheading ? '<div class="faults-subhead">' + esc(entry.subheading) + '</div>' : "";
-      var flash = (ui.highlightEntry === idx && ui._highlightId === sec.id) ? " fault-flash" : "";
-      var mobileCard = '<div class="faults-mobile-card' + flash + '">' +
-          (entry.subheading ? '<div class="faults-mobile-sub">' + esc(entry.subheading) + '</div>' : "") +
-          '<div class="faults-mobile-label">ПРИЗНАК</div>' +
-          '<div class="faults-mobile-cond">' + markTerms(entry.condition || "") + '</div>' +
-          '<div class="faults-mobile-label">ДЕЙСТВИЯ МАШИНИСТА</div>' +
-          '<ul class="faults-mobile-actions">' + (mobileActions || "<li>—</li>") + '</ul>' +
-        '</div>';
-      sec.__mobileCards = sec.__mobileCards || [];
-      sec.__mobileCards.push(mobileCard);
-      return '<tr class="fault-row' + flash + '" data-entry-row="' + idx + '">' +
-        '<td class="fault-cond">' + sub + '<div class="faults-condition">' + markTerms(entry.condition || "") + '</div></td>' +
-        '<td class="fault-actions"><ul>' + (actions || "<li>—</li>") + '</ul></td></tr>';
+    if (edit) {
+      return '<article class="faults-card faults-card-edit">' +
+        '<input class="fault-input" data-fault-field="subheading" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Подзаголовок (если есть)" value="' + esc(entry.subheading || "") + '">' +
+        '<textarea class="fault-input" rows="3" data-fault-field="condition" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Условие / признак неисправности">' + esc(entry.condition || "") + '</textarea>' +
+        '<textarea class="fault-input" rows="6" data-fault-field="actions" data-s="' + secIdx + '" data-e="' + idx + '" placeholder="Действия машиниста — по одному пункту на строку">' + esc(textOfActions(entry.actions)) + '</textarea>' +
+        '<div class="faults-card-tools"><button type="button" class="btn ghost small danger" data-fault-del-entry="' + idx + '" data-s="' + secIdx + '">Удалить пункт</button></div>' +
+      '</article>';
+    }
+    var flash = (ui.highlightEntry === idx && ui._highlightId === sec.id) ? " faults-flash" : "";
+    var sub = entry.subheading ? '<div class="faults-subhead">' + esc(entry.subheading) + '</div>' : "";
+    var actions = (entry.actions || []).map(function (a, i) {
+      return '<li><span class="faults-step-num">' + (i + 1) + '</span><span>' + markTerms(a) + '</span></li>';
     }).join("");
-    var mobileCards = (sec.__mobileCards || []).join("");
-    sec.__mobileCards = [];
-    return '<div class="faults-table-wrap"><table class="faults-table">' +
-      '<thead><tr><th>Условие / Признак</th><th>Действия машиниста</th></tr></thead>' +
-      '<tbody>' + rows + '</tbody></table></div>' +
-      '<div class="faults-mobile-cards">' + mobileCards + '</div>';
+    return '<article class="faults-card' + flash + '">' +
+      sub +
+      '<h3 class="faults-card-title">' + markTerms(entry.condition || "Без условия") + '</h3>' +
+      '<ul class="faults-actions">' + (actions || '<li><span class="faults-step-num">—</span><span>Нет действий</span></li>') + '</ul>' +
+    '</article>';
   }
 
   function renderSectionBlock(sec, branch, edit, q) {
     var all = sec.entries || [];
     var entries = [];
     for (var i = 0; i < all.length; i++) {
-      if (matches(sec, all[i], q)) {
-        var copy = Object.assign({}, all[i], { __idx: i });
-        entries.push(copy);
-      }
+      if (matches(sec, all[i], q)) entries.push(Object.assign({}, all[i], { __idx: i }));
     }
     if (q && !entries.length && !edit) return "";
     var secIdx = sectionIndex(branch, sec.id);
     var head = edit
-      ? '<div class="faults-sec-head editing"><input class="fault-input fault-title-input" data-fault-field="title" data-s="' + secIdx + '" value="' + esc(sec.title || "") + '" placeholder="Название раздела"><button type="button" class="btn ghost small danger" data-fault-del-section="' + sec.id + '">Удалить раздел</button></div>'
-      : '<div class="faults-sec-head"><h2>' + esc(sec.title || "Без названия") + '</h2><span class="tiny muted">' + pluralEntries(all.length) + '</span></div>';
-    var add = edit ? '<div class="faults-sec-foot"><button type="button" class="btn ghost small" data-fault-add-entry="' + sec.id + '">+ Добавить пункт</button></div>' : '';
+      ? '<div class="faults-detail-head editing"><input class="fault-input fault-title-input" data-fault-field="title" data-s="' + secIdx + '" value="' + esc(sec.title || "") + '" placeholder="Название раздела"><button type="button" class="btn ghost small danger" data-fault-del-section="' + sec.id + '">Удалить раздел</button></div>'
+      : '<div class="faults-detail-head"><h2>' + esc(sec.title || "Без названия") + '</h2><span class="tiny muted">' + pluralEntries(all.length) + (sec.pages ? " · стр. " + esc(sec.pages) : "") + '</span></div>';
+    var cards = entries.map(function (entry) { return renderEntry(sec, entry, entry.__idx, edit, branch); }).join("");
     var empty = (!entries.length && edit) ? '<div class="empty small"><p>В разделе пока нет пунктов. Нажмите «+ Добавить пункт».</p></div>' : "";
-    return '<section class="card faults-section" data-section-id="' + esc(sec.id) + '">' + head + empty + (entries.length ? renderTable(sec, entries, branch, edit) : "") + add + '</section>';
+    var add = edit ? '<div class="faults-detail-foot"><button type="button" class="btn ghost small" data-fault-add-entry="' + sec.id + '">+ Добавить пункт</button></div>' : "";
+    return head + empty + '<div class="faults-cards">' + cards + '</div>' + add;
   }
 
   function renderBody() {
     var branch = ui.branch;
     var list = getSections(branch);
     var q = (ui.query || "").trim();
+    var sec = selectedSection(branch);
+
     if (branch === "v6" && !list.length && !ui.edit) {
-      return '<div class="faults-soon card">' +
+      return '<div class="faults-layout faults-list-only"><aside class="faults-sidebar">' + renderLeftList(branch, q) + '</aside>' +
+        '<section class="faults-detail"><div class="faults-soon">' +
         '<span class="badge amber">81-717.6 / 81-714.6</span>' +
         '<h2>Материалы для 81-717.6 готовятся к выходу</h2>' +
         '<p>Пока можно добавить свои неисправности и пункты действий — они сохранятся на этом устройстве.</p>' +
         '<button type="button" class="btn primary" data-fault-add-first="v6">+ Добавить неисправность</button>' +
-        '</div>';
+        '</div></section></div>';
     }
     if (!list.length) {
-      return '<div class="empty"><h3>Раздел пуст</h3><p>Добавьте первый раздел или неисправность.</p>' +
-        '<button type="button" class="btn primary" data-fault-add-section="' + branch + '">+ Добавить раздел</button></div>';
+      return '<div class="faults-layout faults-list-only"><aside class="faults-sidebar"></aside><section class="faults-detail"><div class="empty"><h3>Раздел пуст</h3><p>Добавьте первый раздел или неисправность.</p>' +
+        '<button type="button" class="btn primary" data-fault-add-section="' + branch + '">+ Добавить раздел</button></div></section></div>';
     }
     if (q && !ui.edit) {
-      var html = renderGroups(branch, q);
-      if (html.indexOf("Ничего не найдено") >= 0) return '<div class="empty"><h3>Ничего не найдено</h3><p>Попробуйте другой симптом: «двери», «давление», «ЛКВД», «РП», «АРС».</p></div>';
-      return '<div class="faults-search-note tiny muted">Найдено по запросу «' + esc(q) + '»</div>' + html;
-    }
-    if (ui.openSection && !ui.edit) {
-      var sec = null;
-      for (var i = 0; i < list.length; i++) if (list[i].id === ui.openSection) sec = list[i];
-      if (sec) {
-        return '<div class="faults-back-row"><button type="button" class="btn ghost small" data-fault-back="1">← К группам</button>' +
-          '<span class="tiny muted">' + pluralEntries((sec.entries || []).length) + (sec.pages ? " · стр. " + esc(sec.pages) : "") + '</span></div>' +
-          renderSectionBlock(sec, branch, false, "");
+      if (!filteredSections(branch, q).length) {
+        return '<div class="faults-layout faults-list-only"><aside class="faults-sidebar">' + renderLeftList(branch, q) + '</aside><section class="faults-detail"><div class="empty"><h3>Ничего не найдено</h3><p>Попробуйте другой симптом: «двери», «давление», «ЛКВД», «РП», «АРС».</p></div></section></div>';
       }
     }
     if (ui.edit) {
-      if (ui.openSection) {
-        var only = null;
-        for (var j = 0; j < list.length; j++) if (list[j].id === ui.openSection) only = list[j];
-        if (only) {
-          return '<div class="faults-back-row"><button type="button" class="btn ghost small" data-fault-back="1">← Ко всем разделам</button><span class="badge amber">Режим редактирования</span></div>' +
-            renderSectionBlock(only, branch, true, "");
-        }
-      }
-      return '<div class="faults-edit-note tiny muted">Меняйте текст прямо в полях. Изменения сохраняются на устройстве автоматически.</div>' +
-        list.map(function (s) { return renderSectionBlock(s, branch, true, ""); }).join("") +
-        '<div class="faults-add-row"><button type="button" class="btn primary" data-fault-add-section="' + branch + '">+ Добавить раздел</button></div>';
+      sec = selectedSection(branch);
     }
-    return renderGroups(branch, "");
+    var detail = sec ? renderSectionBlock(sec, branch, ui.edit, ui.edit ? "" : q) : '<div class="faults-empty">Выберите тему слева</div>';
+    var hasOpen = !!ui.openSection;
+    return '<div class="faults-layout' + (hasOpen ? " faults-has-open" : " faults-list-only") + '">' +
+      '<aside class="faults-sidebar">' + renderLeftList(branch, q) + '</aside>' +
+      '<section class="faults-detail">' +
+        (hasOpen ? '<div class="faults-back-row"><button type="button" class="btn ghost small" data-fault-back="1">← Назад к списку</button></div>' : "") +
+        detail +
+      '</section></div>';
   }
 
   function renderRoot() {
@@ -334,7 +274,7 @@
         '<button type="button" data-fault-branch="v6" class="' + (ui.branch === "v6" ? "active" : "") + '">81-717.6 (.6)</button>' +
       '</div>' +
       '<div class="faults-toolbar">' +
-        '<div class="faults-search"><span aria-hidden="true">⌕</span><input id="faultSearch" type="search" placeholder="Поиск по темам, подзаголовкам и симптомам…" value="' + esc(ui.query) + '"></div>' +
+        '<div class="faults-search"><span aria-hidden="true">⌕</span><input id="faultSearch" type="search" placeholder="Поиск по темам, признакам и действиям…" value="' + esc(ui.query) + '"></div>' +
       '</div>' +
       '<div class="faults-status-row"><span class="tiny muted" id="faultsStatus">' + esc(ui.status) + '</span>' +
         '<span class="tiny muted">' + esc(hasOverlay ? "Есть локальные правки" : (ui.branch === "v6" && !list.length ? "Базовый текст пока пуст" : "Исходный текст памятки")) + '</span></div>' +
@@ -346,8 +286,7 @@
   function applyHighlight() {
     if (ui.highlightEntry == null) return;
     setTimeout(function () {
-      var node = document.querySelector('.faults-table tr[data-entry-row="' + ui.highlightEntry + '"]') ||
-        document.querySelector('.faults-mobile-card.fault-flash');
+      var node = document.querySelector('.faults-card.faults-flash');
       if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
       ui.highlightEntry = null;
     }, 80);
@@ -414,18 +353,9 @@
     root.onclick = function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
-      var toggleGroup = t.closest("[data-fault-toggle-group]");
-      if (toggleGroup) {
-        var group = toggleGroup.closest(".faults-group");
-        if (group) group.classList.toggle("open");
-        return;
-      }
       var open = t.closest("[data-fault-open]");
       if (open) {
         ui.openSection = open.getAttribute("data-fault-open");
-        var entryAttr = open.getAttribute("data-fault-entry");
-        ui.highlightEntry = (entryAttr == null || entryAttr === "") ? null : parseInt(entryAttr, 10);
-        ui._highlightId = ui.openSection;
         ui.query = "";
         rerender(root);
         var view = document.getElementById("view");
