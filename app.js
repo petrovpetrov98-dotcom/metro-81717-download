@@ -9,14 +9,15 @@
   var RELEASE_API = "https://api.github.com/repos/petrovpetrov98-dotcom/metro-81717-download/releases/latest";
   var FALLBACK = {
     apk: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk",
-    exe: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe"
+    exe: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/download/v2.0.25/81-717.exe"
   };
 
   var state = {
-    version: "v2.0.25",
+    version: "v2.0.26",
+    winVersion: "v2.0.25",
     apkUrl: FALLBACK.apk,
     exeUrl: FALLBACK.exe,
-    apkSize: "120 МБ",
+    apkSize: "143 МБ",
     exeSize: "149 МБ"
   };
 
@@ -29,7 +30,8 @@
   function updateLinks() {
     $$('[data-dl="apk"]').forEach(function (el) { el.setAttribute("href", state.apkUrl); });
     $$('[data-dl="exe"]').forEach(function (el) { el.setAttribute("href", state.exeUrl); });
-    $$("[data-ver]").forEach(function (el) { el.textContent = state.version; });
+    $("[data-ver]").forEach(function (el) { el.textContent = state.version; });
+    $$("[data-ver-win]").forEach(function (el) { el.textContent = state.winVersion; });
     $$("[data-apk-size]").forEach(function (el) { el.textContent = state.apkSize; });
     $$("[data-exe-size]").forEach(function (el) { el.textContent = state.exeSize; });
   }
@@ -176,7 +178,7 @@
     if (!seg || !buttons.length || !panels.length) return;
 
     var captions = {
-      phone: "Экран смартфона: читалка учебника, компактная полоска управления и 6 разделов внизу.",
+      phone: "Экран смартфона: читалка учебника, компактная полоска управления и 7 разделов внизу.",
       desktop: "Экран компьютера: вкладка «Электрические схемы» — схемы 81-717 / 81-714 с зумом и пошаговым описанием работы цепей и аппаратов."
     };
 

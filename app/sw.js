@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2.0.25-ios";
+  var VERSION = "2.0.26-ios";
   var CORE_CACHE = "metro81717-core-" + VERSION;
   var DATA_CACHE = "metro81717-data-" + VERSION;
   var IMAGE_CACHE = "metro81717-img-" + VERSION;
@@ -32,6 +32,19 @@
     "./mobile_ux.js",
     "./faults.js",
     "./app.js",
+    "./schedule.css",
+    "./schedule.js",
+    "./ocr_import.js",
+    "./ocr/tesseract.min.js",
+    "./ocr/worker.min.js",
+    "./ocr/core/tesseract-core-lstm.js",
+    "./ocr/core/tesseract-core-lstm.wasm",
+    "./ocr/core/tesseract-core-lstm.wasm.js",
+    "./ocr/core/tesseract-core-simd-lstm.js",
+    "./ocr/core/tesseract-core-simd-lstm.wasm",
+    "./ocr/core/tesseract-core-simd-lstm.wasm.js",
+    "./ocr/lang/rus.traineddata.gz",
+    "./ocr/lang/eng.traineddata.gz",
     "./icons/icon-192.png",
     "./icons/icon-512.png",
     "./icons/apple-touch-icon.png"

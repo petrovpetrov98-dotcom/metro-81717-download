@@ -18,6 +18,7 @@
     books: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20"/><path d="M8 7h8"/></svg>',
     search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>',
     schemes: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h7"/><circle cx="20" cy="12" r="1.6"/><circle cx="3" cy="12" r="1.6"/></svg>',
+    schedule: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 14h2M14 14h2M8 17h2M14 17h2"/></svg>',
     malfunctions: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M4.2 7.2l2.1 2.1M17.7 14.7l2.1 2.1M3 12h3M18 12h3M4.2 16.8l2.1-2.1M17.7 9.3l2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>',
     tickets: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v8a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2z"/><path d="M12 6v12" stroke-dasharray="2 3"/></svg>',
     feedback: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M8 11h8M8 14h5"/></svg>',
@@ -41,13 +42,14 @@
   const NAV = [
     ["books", "Учебники", I.books],
     ["schemes", "Схемы", I.schemes],
+    ["schedule", "График", I.schedule],
     ["malfunctions", "Неисправности", I.malfunctions],
     ["search", "Поиск", I.search],
     ["tickets", "Билеты", I.tickets],
     ["feedback", "Предложения", I.feedback],
   ];
   const SECTION_TITLES = {
-    books: "Учебники", schemes: "Схемы", malfunctions: "Неисправности",
+    books: "Учебники", schemes: "Схемы", schedule: "График", malfunctions: "Неисправности",
     search: "Поиск", tickets: "Билеты", feedback: "Предложения",
   };
   const LS_KEY = "metro81717.v2.tabs";
@@ -237,6 +239,7 @@
         defaultMode(tab.schemeSection);
       return mode ? "Схемы · " + mode.title : "Схемы";
     }
+    if (tab.section === "schedule") return "График";
     if (tab.section === "malfunctions") return "Неисправности";
     if (tab.section === "tickets") return "Билеты";
     if (tab.section === "feedback") return "Предложения";
@@ -413,6 +416,7 @@
     else if (tab.section === "search") bindSearch(tab);
     else if (tab.section === "feedback") bindFeedback(tab);
     else if (tab.section === "malfunctions" && window.MetroModules.faults) window.MetroModules.faults.init(tab);
+    else if (tab.section === "schedule" && window.MetroModules.schedule) window.MetroModules.schedule.init(tab);
 
     if (!view.classList.contains("fixed")) {
       view.scrollTop = tab.scrollTop || 0;
@@ -431,6 +435,7 @@
     switch (tab.section) {
       case "books": return window.MetroModules.books && window.MetroModules.books.renderReader ? window.MetroModules.books.renderReader(tab) : "";
       case "schemes": return window.MetroModules.schemes && window.MetroModules.schemes.renderSchemes ? window.MetroModules.schemes.renderSchemes(tab) : "";
+      case "schedule": return (window.MetroModules.schedule && window.MetroModules.schedule.render) ? window.MetroModules.schedule.render(tab) : "";
       case "malfunctions": return (window.MetroModules.faults && window.MetroModules.faults.render) ? window.MetroModules.faults.render(tab) : renderMalfunctions();
       case "tickets": return window.MetroModules.tickets && window.MetroModules.tickets.renderTickets ? window.MetroModules.tickets.renderTickets(tab) : "";
       case "feedback": return renderFeedback(tab);

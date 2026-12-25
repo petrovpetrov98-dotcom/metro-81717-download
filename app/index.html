@@ -5,11 +5,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Метро 81-717 · v2.0.25</title>
+<title>Метро 81-717 · v2.0.26</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="mobile_native.css">
 <link rel="stylesheet" href="faults.css">
+<link rel="stylesheet" href="schedule.css">
 </head>
 <body>
 <div class="app-shell" id="app">
@@ -28,7 +29,7 @@
       <button class="btn ghost small" id="mobileQrBtn" title="Открыть справочник на телефоне по Wi-Fi (QR-код)">📱 На телефон</button>
     <button class="icon-btn" id="themeBtn" title="Сменить оформление" aria-label="Сменить оформление"></button>
       <span id="rankBadgeHost"></span>
-    <span class="version-pill" id="versionPill">v2.0.25</span>
+    <span class="version-pill" id="versionPill">v2.0.26</span>
       <button class="update-btn" id="updateBtn">
         <span class="update-dot" id="updateDot"></span>
         <span id="updateLabel">Обновления</span>
@@ -49,6 +50,7 @@
   <nav class="mainnav" id="mainnav" aria-label="Разделы">
     <button data-section="books" class="nav-btn" id="nav-books"></button>
     <button data-section="schemes" class="nav-btn" id="nav-schemes"></button>
+    <button data-section="schedule" class="nav-btn" id="nav-schedule"></button>
     <button data-section="malfunctions" class="nav-btn" id="nav-malfunctions"></button>
     <button data-section="search" class="nav-btn" id="nav-search"></button>
     <button data-section="tickets" class="nav-btn" id="nav-tickets"></button>
@@ -163,6 +165,8 @@
 <script src="books.js"></script>
 <script src="mobile_ux.js"></script>
 <script src="faults.js"></script>
+<script src="schedule.js"></script>
+<script src="ocr_import.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

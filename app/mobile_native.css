@@ -579,6 +579,79 @@
   .reader-toolbar #pagePrev, .reader-toolbar #pageNext { min-width: 44px !important; min-height: 44px !important; padding: 0 !important; }
   .viewer-tools button { width: 44px !important; height: 44px !important; }
 
+  /* ---------- вертикальная вёрстка схем на экранах <= 768px ---------- */
+  @media (max-width: 768px) {
+    .page-head { flex-wrap: wrap !important; }
+    .page-head > div { min-width: 0 !important; max-width: 100% !important; }
+    .page-head .seg, #schemeSections {
+      display: flex !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+      white-space: nowrap !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+      box-sizing: border-box !important;
+      padding: 3px 4px 5px 4px !important;
+    }
+    .page-head .seg::-webkit-scrollbar, #schemeSections::-webkit-scrollbar { display: none !important; }
+    #schemeSections button {
+      flex: 0 0 auto !important;
+      white-space: nowrap !important;
+      min-height: 40px !important;
+    }
+    .schemes-layout {
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      -webkit-overflow-scrolling: touch !important;
+      padding-bottom: 8px !important;
+    }
+    .schemes-layout > .viewer {
+      flex: 0 0 auto !important;
+      height: 42dvh !important;
+      min-height: 240px !important;
+    }
+    .scheme-path-block {
+      display: block !important;
+      position: static !important;
+      flex: 0 0 auto !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      max-height: none !important;
+      margin: 8px 0 0 0 !important;
+      padding: 12px 14px 16px 14px !important;
+      box-sizing: border-box !important;
+      border: 1px solid var(--line) !important;
+      border-radius: 12px !important;
+      background: var(--panel) !important;
+      overflow: visible !important;
+      z-index: auto !important;
+    }
+    .scheme-path-title {
+      margin: 0 0 6px 0 !important;
+      font-size: 11px !important;
+      font-weight: 650 !important;
+      letter-spacing: 0.8px !important;
+      text-transform: uppercase !important;
+      color: var(--muted) !important;
+    }
+    .scheme-path-step {
+      margin: 0 !important;
+      padding: 0 !important;
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+      color: #c8d5ec !important;
+      white-space: pre-wrap !important;
+      word-break: break-word !important;
+      overflow-wrap: anywhere !important;
+    }
+    body.light .scheme-path-step { color: #263a58 !important; }
+    .info-pane .path-text-block { display: none !important; }
+  }
+
   #mainnav .nav-btn, .btn, .mode-btn, .ticket-card, .result, .hint-card button,
   .toc-item, .book-pick, .test-option, .test-pill {
     transition: transform .12s ease, background-color .15s ease, border-color .15s ease !important;

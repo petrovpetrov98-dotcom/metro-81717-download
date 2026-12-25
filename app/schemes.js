@@ -47,6 +47,11 @@
       "</div>" +
       '<div class="viewer-hint">Колесо мыши — зум · перетаскивание — панорама · двойной клик — сброс</div>' +
       "</section>" +
+      (steps.length ? '<div class="scheme-path-block" id="schemePathBlock">' +
+        '<div class="scheme-path-title">Путь тока</div>' +
+        '<div class="scheme-path-list" id="schemePathList">' + steps.map((step) => (
+          '<div class="scheme-path-step">' + window.MetroApp.renderRich(step, tab) + "</div>"
+        )).join("") + "</div></div>" : "") +
       '<aside class="info-pane card" id="infoPane">' +
       '<div class="info-head"><h2 id="infoTitle">' + window.MetroApp.esc(mode ? mode.title : "") + "</h2>" +
       '<p id="infoSub">' + window.MetroApp.esc(mode ? (mode.subtitle || "") : "") + "</p></div>" +
@@ -62,7 +67,7 @@
       window.MetroApp.renderRich(summary, tab) + "</div>" +
       (summary.length > 620 ? '<button class="btn ghost small expand-btn" id="summaryExpand">Показать полностью</button>' : "") +
       "</div>" +
-      '<div class="text-block"><h3>Путь тока</h3>' +
+      '<div class="text-block path-text-block"><h3>Путь тока</h3>' +
       (steps.length ? '<div class="steps" id="stepsList">' + steps.map((step, index) => (
         '<div class="step' + (tab.selfcheck ? " hidden-step" : "") + '"><span class="step-n">' +
         (index + 1) + "</span>" + window.MetroApp.renderRich(step, tab) + "</div>"
@@ -172,6 +177,12 @@
       const keepHidden = step.classList.contains("hidden-step");
       step.innerHTML = '<span class="step-n">' + (index + 1) + "</span>" + window.MetroApp.renderRich(stepText, tab);
       if (keepHidden) step.classList.add("hidden-step");
+    });
+    window.MetroApp.$$("#schemePathList .scheme-path-step").forEach((step, index) => {
+      const mode = window.MetroApp.modeById(tab.schemeSection, tab.schemeMode) || window.MetroApp.defaultMode(tab.schemeSection);
+      if (!mode) return;
+      const stepText = (mode.steps || [])[index] || "";
+      step.innerHTML = window.MetroApp.renderRich(stepText, tab);
     });
     // клики по скрытым пунктам после перерисовки
     window.MetroApp.$$("#schemeViewer .step.hidden-step").forEach((step) => {

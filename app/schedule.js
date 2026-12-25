@@ -1,0 +1,1842 @@
+/* ============================================================
+   Метро 81-717 — модуль «График» (schedule.js)
+   IndexedDB: metro81717_schedule_db (профили, графики, журнал, резервные копии)
+   В localStorage хранятся только лёгкие настройки отображения.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  window.MetroModules = window.MetroModules || {};
+
+  var DB_NAME = "metro81717_schedule_db";
+  var DB_VERSION = 1;
+  var UI_KEY = "metro81717.schedule.ui.v1";
+  var BASE_PROFILE = "base";
+  var MAX_BACKUPS = 8;
+  var REST_NORM_MIN = 12 * 60;
+  var DAY_NORM_MIN = 432; // 36-часовая неделя: 7,2 ч в день
+
+  var MONTHS_RU = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  var WEEKDAYS_RU = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+  var WEEK_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  var JOURNAL_TYPES = ["swap", "move", "edit_route", "edit_time", "edit_place", "add", "delete", "restore", "import", "import_edit"];
+  var FIXED_HOLIDAYS = {
+    "01-01": 1, "01-02": 1, "01-03": 1, "01-04": 1, "01-05": 1, "01-06": 1, "01-07": 1, "01-08": 1,
+    "02-23": 1, "03-08": 1, "05-01": 1, "05-09": 1, "06-12": 1, "11-04": 1
+  };
+
+  var db = null;
+  var profilesList = [];
+  var pd = { months: {}, journal: [], backups: [] };
+  var initPromise = null;
+  var renderPending = false;
+
+  var ui = {
+    profileId: BASE_PROFILE,
+    month: "",
+    sub: "calendar",
+    selectedDate: null,
+    viewMode: "grid",
+    preHoliday: true,
+    modal: null,
+    status: "",
+    undo: {},
+    redo: {}
+  };
+
+  /* ------------------------------------------------------------ utils */
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function uid(prefix) {
+    return (prefix || "x") + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+  function pad2(n) { n = Number(n) || 0; return (n < 10 ? "0" : "") + n; }
+  function qval(id) {
+    var node = document.getElementById(id);
+    return node ? String(node.value == null ? "" : node.value) : "";
+  }
+  function notify(msg, isErr) {
+    try {
+      if (window.MetroApp && typeof window.MetroApp.toast === "function") {
+        window.MetroApp.toast(msg, isErr ? "err" : "ok");
+      }
+    } catch (e) { }
+  }
+  function isQuotaError(err) {
+    return !!(err && (err.name === "QuotaExceededError" ||
+      /quota/i.test(String(err.message || ""))));
+  }
+  function handleError(err) {
+    var msg = isQuotaError(err)
+      ? "Недостаточно места в хранилище (QuotaExceededError). Удалите старые резервные копии или экспортируйте данные."
+      : "Ошибка сохранения: " + (err && err.message ? err.message : err);
+    ui.status = msg;
+    notify(msg, true);
+  }
+
+  /* ------------------------------------------------------------ dates */
+  function todayKey() {
+    var d = new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+  function currentMonthKey() { return todayKey().slice(0, 7); }
+  function splitMonth(month) {
+    var p = String(month || "").split("-");
+    return { y: parseInt(p[0], 10) || 1970, m: parseInt(p[1], 10) || 1 };
+  }
+  function splitDate(key) {
+    var p = String(key || "").split("-");
+    return { y: parseInt(p[0], 10) || 1970, m: parseInt(p[1], 10) || 1, d: parseInt(p[2], 10) || 1 };
+  }
+  function keyOf(y, m, d) { return y + "-" + pad2(m) + "-" + pad2(d); }
+  function monthKeyOf(dateKey) { return String(dateKey || "").slice(0, 7); }
+  function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+  function addMonths(month, delta) {
+    var p = splitMonth(month);
+    var total = p.y * 12 + (p.m - 1) + delta;
+    var ny = Math.floor(total / 12);
+    var nm = total % 12 + 1;
+    return ny + "-" + pad2(nm);
+  }
+  function dowOf(y, m, d) { return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); }
+  function dayStartAbs(dateKey) {
+    var p = splitDate(dateKey);
+    return Date.UTC(p.y, p.m - 1, p.d) / 60000;
+  }
+  function parseHM(s) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+    if (h < 0 || h > 23 || mi < 0 || mi > 59) return null;
+    return h * 60 + mi;
+  }
+  function normHM(s) {
+    var v = parseHM(s);
+    if (v == null) return "";
+    return pad2(Math.floor(v / 60)) + ":" + pad2(v % 60);
+  }
+  function fmtHM(min) {
+    var sign = min < 0 ? "-" : "";
+    min = Math.abs(Math.round(min || 0));
+    return sign + Math.floor(min / 60) + ":" + pad2(min % 60);
+  }
+  function fmtText(min) {
+    var sign = min < 0 ? "-" : "";
+    min = Math.abs(Math.round(min || 0));
+    return sign + Math.floor(min / 60) + " ч " + pad2(min % 60) + " мин";
+  }
+  function fmtDecimal(min) {
+    return (Math.round((Number(min) || 0) / 60 * 100) / 100).toFixed(2).replace(".", ",");
+  }
+  function fmtDateFull(dateKey) {
+    var p = splitDate(dateKey);
+    return pad2(p.d) + "." + pad2(p.m) + "." + p.y + " · " + WEEKDAYS_RU[dowOf(p.y, p.m, p.d)];
+  }
+  function fmtMonth(month) {
+    var p = splitMonth(month);
+    return MONTHS_RU[p.m - 1] + " " + p.y;
+  }
+  function fmtStamp(ts) {
+    var d = new Date(Number(ts) || Date.now());
+    return pad2(d.getDate()) + "." + pad2(d.getMonth() + 1) + "." + d.getFullYear() +
+      " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+
+  /* ----------------------------------------------------- IndexedDB */
+  function migrate(database, oldVersion) {
+    if (oldVersion < 1) {
+      if (!database.objectStoreNames.contains("schedules")) {
+        var s = database.createObjectStore("schedules", { keyPath: "key" });
+        s.createIndex("by_profile", "profileId", { unique: false });
+        s.createIndex("by_profile_month", ["profileId", "month"], { unique: false });
+      }
+      if (!database.objectStoreNames.contains("journal")) {
+        var j = database.createObjectStore("journal", { keyPath: "id" });
+        j.createIndex("by_profile", "profileId", { unique: false });
+        j.createIndex("by_profile_month", ["profileId", "month"], { unique: false });
+        j.createIndex("by_ts", "ts", { unique: false });
+      }
+      if (!database.objectStoreNames.contains("profiles")) {
+        database.createObjectStore("profiles", { keyPath: "id" });
+      }
+      if (!database.objectStoreNames.contains("backups")) {
+        var b = database.createObjectStore("backups", { keyPath: "id" });
+        b.createIndex("by_profile", "profileId", { unique: false });
+        b.createIndex("by_ts", "ts", { unique: false });
+      }
+    }
+    // Будущие версии схемы добавляются сюда блоками if (oldVersion < N) { ... }
+  }
+
+  function openDB() {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error("IndexedDB недоступен в этой среде")); return; }
+      var req;
+      try { req = indexedDB.open(DB_NAME, DB_VERSION); }
+      catch (e) { reject(e); return; }
+      req.onupgradeneeded = function (e) {
+        try { migrate(req.result, e.oldVersion || 0); }
+        catch (err) { reject(err); }
+      };
+      req.onsuccess = function () {
+        db = req.result;
+        db.onversionchange = function () { try { db.close(); } catch (e) { } };
+        resolve(db);
+      };
+      req.onerror = function () { reject(req.error || new Error("Не удалось открыть базу")); };
+      req.onblocked = function () { reject(new Error("База открыта в другой вкладке")); };
+    });
+  }
+
+  function dbGetAll(store) {
+    return new Promise(function (resolve, reject) {
+      if (!db) { reject(new Error("База данных не открыта")); return; }
+      var req;
+      try { req = db.transaction(store, "readonly").objectStore(store).getAll(); }
+      catch (e) { reject(e); return; }
+      req.onsuccess = function () { resolve(req.result || []); };
+      req.onerror = function () { reject(req.error || new Error("Ошибка чтения " + store)); };
+    });
+  }
+
+  function runWrite(ops) {
+    return new Promise(function (resolve, reject) {
+      if (!db) { reject(new Error("База данных не открыта")); return; }
+      var tx;
+      try { tx = db.transaction(["schedules", "journal", "profiles", "backups"], "readwrite"); }
+      catch (e) { reject(e); return; }
+      tx.oncomplete = function () { resolve(); };
+      tx.onerror = function () { reject(tx.error || new Error("Ошибка записи")); };
+      tx.onabort = function () { reject(tx.error || new Error("Запись отменена")); };
+      try {
+        (ops.put || []).forEach(function (item) { tx.objectStore(item.store).put(item.value); });
+        (ops.del || []).forEach(function (item) { tx.objectStore(item.store).delete(item.key); });
+      } catch (e) {
+        try { tx.abort(); } catch (e2) { }
+        reject(e);
+      }
+    });
+  }
+
+  function monthKeyId(profileId, month) { return profileId + "|" + month; }
+
+  /* ------------------------------------------------ settings (light) */
+  function loadUISettings() {
+    try {
+      var raw = localStorage.getItem(UI_KEY);
+      if (!raw) return;
+      var o = JSON.parse(raw) || {};
+      if (typeof o.profileId === "string" && o.profileId) ui.profileId = o.profileId;
+      if (/^\d{4}-\d{2}$/.test(o.month || "")) ui.month = o.month;
+      if (["calendar", "journal", "stats"].indexOf(o.sub) >= 0) ui.sub = o.sub;
+      if (typeof o.selectedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.selectedDate)) ui.selectedDate = o.selectedDate;
+      if (o.viewMode === "table" || o.viewMode === "grid") ui.viewMode = o.viewMode;
+      if (typeof o.preHoliday === "boolean") ui.preHoliday = o.preHoliday;
+    } catch (e) { }
+    if (!ui.month) ui.month = currentMonthKey();
+  }
+  function saveUISettings() {
+    try {
+      localStorage.setItem(UI_KEY, JSON.stringify({
+        profileId: ui.profileId,
+        month: ui.month,
+        sub: ui.sub,
+        selectedDate: ui.selectedDate,
+        viewMode: ui.viewMode,
+        preHoliday: ui.preHoliday
+      }));
+    } catch (e) { }
+  }
+
+  /* -------------------------------------------------- profile data */
+  function loadProfileData(pid) {
+    return Promise.all([
+      dbGetAll("schedules"), dbGetAll("journal"), dbGetAll("backups")
+    ]).then(function (res) {
+      var months = {}, journal = [], backups = [];
+      (res[0] || []).forEach(function (m) { if (m && m.profileId === pid) months[m.month] = m; });
+      (res[1] || []).forEach(function (j) { if (j && j.profileId === pid) journal.push(j); });
+      (res[2] || []).forEach(function (b) { if (b && b.profileId === pid) backups.push(b); });
+      journal.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      backups.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      pd = { months: months, journal: journal, backups: backups.slice(0, MAX_BACKUPS) };
+    });
+  }
+
+  function profileName(id) {
+    for (var i = 0; i < profilesList.length; i++) {
+      if (profilesList[i].id === id) return profilesList[i].name || (profilesList[i].isBase ? "Основной" : "Профиль");
+    }
+    return id === BASE_PROFILE ? "Основной" : "Профиль";
+  }
+
+  function randomSaltHex() {
+    var arr = new Uint8Array(16), out = "";
+    try { crypto.getRandomValues(arr); }
+    catch (e) { for (var i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256); }
+    for (var k = 0; k < arr.length; k++) out += ("0" + arr[k].toString(16)).slice(-2);
+    return out;
+  }
+  function sha256Hex(text) {
+    if (!(window.crypto && crypto.subtle && window.TextEncoder)) {
+      return Promise.reject(new Error("SHA-256 недоступен"));
+    }
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function (buf) {
+      var arr = new Uint8Array(buf), out = "";
+      for (var i = 0; i < arr.length; i++) out += ("0" + arr[i].toString(16)).slice(-2);
+      return out;
+    });
+  }
+
+  function ensureInit() {
+    if (initPromise) return initPromise;
+    initPromise = openDB().then(function () {
+      try {
+        if (navigator.storage && typeof navigator.storage.persist === "function") {
+          navigator.storage.persist().catch(function () { });
+        }
+      } catch (e) { }
+      return dbGetAll("profiles");
+    }).then(function (list) {
+      profilesList = list || [];
+      var hasBase = profilesList.some(function (p) { return p.id === BASE_PROFILE; });
+      if (!hasBase) {
+        var base = { id: BASE_PROFILE, name: "Основной", pinSalt: "", pinHash: "", isBase: true, createdAt: Date.now() };
+        return runWrite({ put: [{ store: "profiles", value: base }] }).then(function () {
+          profilesList.push(base);
+        });
+      }
+    }).then(function () {
+      if (!profilesList.some(function (p) { return p.id === ui.profileId; })) {
+        ui.profileId = BASE_PROFILE;
+        saveUISettings();
+      }
+      return loadProfileData(ui.profileId);
+    }).catch(function (err) {
+      initPromise = null;
+      ui.status = "Ошибка базы данных: " + (err && err.message ? err.message : err);
+    });
+    return initPromise;
+  }
+
+  /* --------------------------------------------------- snapshots */
+  function snapShift(shift) {
+    if (!shift) return null;
+    return clone({
+      date: shift.date || "",
+      kind: shift.kind || "shift",
+      route: shift.route || "",
+      reportTime: shift.reportTime || "",
+      handoverTime: shift.handoverTime || "",
+      reportPlace: shift.reportPlace || "",
+      handoverPlace: shift.handoverPlace || "",
+      durationMin: Number(shift.durationMin) || 0,
+      confirmed: !!shift.confirmed,
+      source: shift.source || "manual"
+    });
+  }
+  function makeJournal(dateKey, type, badge, color, comment, before, after, extra, monthOverride) {
+    return {
+      id: uid("j"),
+      ts: Date.now(),
+      month: monthOverride || monthKeyOf(dateKey),
+      date: dateKey || "",
+      type: type,
+      badge: badge,
+      color: color || "teal",
+      comment: comment || "",
+      before: before == null ? null : clone(before),
+      after: after == null ? null : clone(after),
+      extra: extra == null ? null : clone(extra)
+    };
+  }
+
+  /* ------------------------------------------------ commit & undo */
+  function commitAction(opts) {
+    var pid = ui.profileId;
+    var monthDocs = opts.monthDocs || [];
+    var beforeMap = {}, afterMap = {};
+    monthDocs.forEach(function (it) {
+      beforeMap[it.month] = pd.months[it.month] ? clone(pd.months[it.month]) : null;
+      afterMap[it.month] = it.doc ? clone(it.doc) : null;
+    });
+    var entries = (opts.journalEntries || []).map(function (e) {
+      var r = clone(e);
+      r.id = r.id || uid("j");
+      r.ts = r.ts || Date.now();
+      r.profileId = pid;
+      return r;
+    });
+    var backupDoc = null;
+    if (opts.backupReason) {
+      backupDoc = {
+        id: uid("b"), ts: Date.now(), profileId: pid, reason: opts.backupReason,
+        snapshot: { months: clone(pd.months), journal: clone(pd.journal) }
+      };
+    }
+    var ops = { put: [], del: [] };
+    if (backupDoc) ops.put.push({ store: "backups", value: backupDoc });
+    monthDocs.forEach(function (it) {
+      if (it.doc) ops.put.push({ store: "schedules", value: it.doc });
+      else ops.del.push({ store: "schedules", key: monthKeyId(pid, it.month) });
+    });
+    entries.forEach(function (e) { ops.put.push({ store: "journal", value: e }); });
+
+    if (backupDoc) {
+      var all = [backupDoc].concat(pd.backups);
+      all.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      for (var i = MAX_BACKUPS; i < all.length; i++) {
+        ops.del.push({ store: "backups", key: all[i].id });
+      }
+    }
+
+    return runWrite(ops).then(function () {
+      monthDocs.forEach(function (it) {
+        if (it.doc) pd.months[it.month] = clone(it.doc);
+        else delete pd.months[it.month];
+      });
+      entries.forEach(function (e) { pd.journal.unshift(e); });
+      pd.journal.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      if (backupDoc) {
+        pd.backups.unshift(backupDoc);
+        pd.backups.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+        if (pd.backups.length > MAX_BACKUPS) pd.backups = pd.backups.slice(0, MAX_BACKUPS);
+      }
+      var act = {
+        label: opts.label || "Изменение",
+        before: beforeMap,
+        after: afterMap,
+        journalIds: entries.map(function (e) { return e.id; }),
+        journalEntries: clone(entries)
+      };
+      var und = ui.undo[pid] || (ui.undo[pid] = []);
+      und.push(act);
+      ui.redo[pid] = [];
+      return true;
+    }).catch(function (err) {
+      handleError(err);
+      return false;
+    });
+  }
+
+  function undoAction() {
+    var pid = ui.profileId;
+    var stack = ui.undo[pid] || [];
+    if (!stack.length) { notify("Нечего отменять", false); return Promise.resolve(); }
+    var act = stack.pop();
+    var ops = { put: [], del: [] };
+    Object.keys(act.before).forEach(function (m) {
+      var d = act.before[m];
+      if (d) ops.put.push({ store: "schedules", value: d });
+      else ops.del.push({ store: "schedules", key: monthKeyId(pid, m) });
+    });
+    (act.journalIds || []).forEach(function (id) { ops.del.push({ store: "journal", key: id }); });
+    return runWrite(ops).then(function () {
+      Object.keys(act.before).forEach(function (m) {
+        if (act.before[m]) pd.months[m] = clone(act.before[m]);
+        else delete pd.months[m];
+      });
+      var ids = act.journalIds || [];
+      pd.journal = pd.journal.filter(function (j) { return ids.indexOf(j.id) < 0; });
+      var red = ui.redo[pid] || (ui.redo[pid] = []);
+      red.push(act);
+      ui.status = "Отменено: " + act.label;
+      renderInto();
+      notify(ui.status, false);
+    }).catch(handleError);
+  }
+
+  function redoAction() {
+    var pid = ui.profileId;
+    var stack = ui.redo[pid] || [];
+    if (!stack.length) { notify("Нечего повторять", false); return Promise.resolve(); }
+    var act = stack.pop();
+    var ops = { put: [], del: [] };
+    Object.keys(act.after).forEach(function (m) {
+      var d = act.after[m];
+      if (d) ops.put.push({ store: "schedules", value: d });
+      else ops.del.push({ store: "schedules", key: monthKeyId(pid, m) });
+    });
+    (act.journalEntries || []).forEach(function (e) { ops.put.push({ store: "journal", value: e }); });
+    return runWrite(ops).then(function () {
+      Object.keys(act.after).forEach(function (m) {
+        if (act.after[m]) pd.months[m] = clone(act.after[m]);
+        else delete pd.months[m];
+      });
+      (act.journalEntries || []).forEach(function (e) { pd.journal.push(clone(e)); });
+      pd.journal.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      var und = ui.undo[pid] || (ui.undo[pid] = []);
+      und.push(act);
+      ui.status = "Повторено: " + act.label;
+      renderInto();
+      notify(ui.status, false);
+    }).catch(handleError);
+  }
+
+  /* ------------------------------------------- расчёты и данные */
+  function kindLabel(kind) {
+    if (kind === "off") return "Выходной";
+    if (kind === "vacation") return "Отпуск";
+    if (kind === "sick") return "Больничный";
+    return "Смена";
+  }
+  function sourceLabel(source) {
+    if (source === "extract" || source === "import") return "Выписка";
+    if (source === "swap") return "Обмен";
+    if (source === "correction") return "Исправление";
+    return "Ручной ввод";
+  }
+  function normalizePlace(v) {
+    v = String(v || "").trim();
+    if (v === "Д" || v === "М" || v === "Мко") return v;
+    return "";
+  }
+  function normalizeShift(raw, date) {
+    raw = raw || {};
+    var kind = raw.kind;
+    if (["shift", "off", "vacation", "sick"].indexOf(kind) < 0) kind = "shift";
+    var sh = {
+      id: String(raw.id || uid("s")),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date || raw.date || "") ? (date || raw.date) : todayKey(),
+      kind: kind,
+      route: String(raw.route || "").slice(0, 80),
+      reportTime: normHM(raw.reportTime),
+      handoverTime: normHM(raw.handoverTime),
+      reportPlace: normalizePlace(raw.reportPlace),
+      handoverPlace: normalizePlace(raw.handoverPlace),
+      durationMin: 0,
+      confirmed: !!raw.confirmed,
+      source: ["extract", "manual", "swap", "correction", "import"].indexOf(raw.source) >= 0 ? raw.source : "manual",
+      imported: !!raw.imported,
+      updatedAt: Number(raw.updatedAt) || Date.now()
+    };
+    if (kind !== "shift") {
+      sh.reportTime = ""; sh.handoverTime = "";
+      sh.reportPlace = ""; sh.handoverPlace = "";
+    }
+    var iv = shiftInterval(sh);
+    sh.durationMin = iv ? iv.dur : 0;
+    return sh;
+  }
+  function freshMonth(month) {
+    return {
+      key: monthKeyId(ui.profileId, month), profileId: ui.profileId, month: month,
+      days: {}, trash: [], normOverrideMin: null, updatedAt: Date.now()
+    };
+  }
+  function getDoc(month) {
+    return pd.months[month] ? clone(pd.months[month]) : freshMonth(month);
+  }
+  function shiftInterval(shift) {
+    if (!shift || shift.kind !== "shift") return null;
+    var st = parseHM(shift.reportTime);
+    var en = parseHM(shift.handoverTime);
+    if (st == null || en == null) return null;
+    var start = dayStartAbs(shift.date) + st;
+    var dur = en - st;
+    if (dur <= 0) dur += 1440;
+    return { start: start, end: start + dur, dur: dur };
+  }
+  function nightMinutes(startAbs, endAbs) {
+    if (endAbs <= startAbs) return 0;
+    var base = Math.floor(startAbs / 1440) * 1440;
+    var total = 0;
+    for (var ds = base - 1440; ds <= endAbs; ds += 1440) {
+      var ns = ds + 22 * 60;
+      var ne = ds + 1440 + 6 * 60;
+      var a = Math.max(startAbs, ns);
+      var b = Math.min(endAbs, ne);
+      if (b > a) total += b - a;
+    }
+    return total;
+  }
+  function isHoliday(y, m, d) {
+    return !!FIXED_HOLIDAYS[pad2(m) + "-" + pad2(d)];
+  }
+  function isWorkday(y, m, d) {
+    var dow = dowOf(y, m, d);
+    if (dow === 0 || dow === 6) return false;
+    return !isHoliday(y, m, d);
+  }
+  function isPreHoliday(y, m, d) {
+    if (!isWorkday(y, m, d)) return false;
+    var nd = new Date(Date.UTC(y, m - 1, d + 1));
+    return isHoliday(nd.getUTCFullYear(), nd.getUTCMonth() + 1, nd.getUTCDate());
+  }
+  function calcNormMinutes(month, doc, preHolidayEnabled) {
+    var p = splitMonth(month);
+    var dim = daysInMonth(p.y, p.m);
+    var workdays = 0, preDays = 0, norm = 0;
+    var days = (doc && doc.days) || {};
+    for (var d = 1; d <= dim; d++) {
+      if (!isWorkday(p.y, p.m, d)) continue;
+      workdays++;
+      var pre = isPreHoliday(p.y, p.m, d);
+      if (pre) preDays++;
+      var dayMin = DAY_NORM_MIN - ((pre && preHolidayEnabled) ? 60 : 0);
+      var sh = days[keyOf(p.y, p.m, d)];
+      if (sh && (sh.kind === "vacation" || sh.kind === "sick")) continue;
+      norm += dayMin;
+    }
+    return {
+      normMin: norm, workdays: workdays, preDays: preDays,
+      preReductionMin: preHolidayEnabled ? preDays * 60 : 0
+    };
+  }
+  function computeRestMap(monthsOverride) {
+    var source = monthsOverride || pd.months;
+    var list = [];
+    Object.keys(source).forEach(function (m) {
+      var days = (source[m] && source[m].days) || {};
+      Object.keys(days).forEach(function (dk) {
+        var sh = days[dk];
+        if (!sh || sh.kind !== "shift") return;
+        var iv = shiftInterval(sh);
+        if (!iv) return;
+        list.push({ date: dk, shift: sh, start: iv.start, end: iv.end });
+      });
+    });
+    list.sort(function (a, b) { return a.start - b.start; });
+    var map = {};
+    for (var i = 0; i < list.length; i++) {
+      if (i + 1 < list.length) {
+        var gap = list[i + 1].start - list[i].end;
+        if (gap < 0) gap = 0;
+        map[list[i].date] = {
+          nextDate: list[i + 1].date, gapMin: gap,
+          violation: gap < REST_NORM_MIN,
+          deficit: gap < REST_NORM_MIN ? (REST_NORM_MIN - gap) : 0
+        };
+      } else {
+        map[list[i].date] = { nextDate: null, gapMin: null, violation: false, deficit: 0 };
+      }
+    }
+    return map;
+  }
+  function calcMonthSummary(month) {
+    var doc = pd.months[month] || freshMonth(month);
+    var days = doc.days || {};
+    var autoNorm = calcNormMinutes(month, doc, ui.preHoliday);
+    var manual = doc.normOverrideMin != null && isFinite(Number(doc.normOverrideMin));
+    var normMin = manual ? Math.round(Number(doc.normOverrideMin)) : autoNorm.normMin;
+    var workedMin = 0, nightMin = 0, shifts = 0, offDays = 0, preDays = 0;
+    var restMap = computeRestMap();
+    var violations = [];
+    Object.keys(days).forEach(function (dk) {
+      var sh = days[dk];
+      if (!sh) return;
+      if (sh.kind === "shift") {
+        shifts++;
+        var iv = shiftInterval(sh);
+        if (iv) {
+          workedMin += iv.dur;
+          nightMin += nightMinutes(iv.start, iv.end);
+        }
+        if (restMap[dk] && restMap[dk].violation) {
+          violations.push({ date: dk, deficit: restMap[dk].deficit, gapMin: restMap[dk].gapMin, nextDate: restMap[dk].nextDate });
+        }
+      } else {
+        offDays++;
+      }
+    });
+    violations.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var p = splitMonth(month);
+    var dim = daysInMonth(p.y, p.m);
+    for (var d = 1; d <= dim; d++) { if (isPreHoliday(p.y, p.m, d)) preDays++; }
+    return {
+      doc: doc, autoNorm: autoNorm, manualNorm: manual, normMin: normMin,
+      workedMin: workedMin, nightMin: nightMin, deltaMin: workedMin - normMin,
+      shifts: shifts, offDays: offDays, violations: violations,
+      preDays: preDays, preReductionMin: ui.preHoliday ? preDays * 60 : 0
+    };
+  }
+  function findNearestShift() {
+    var t = todayKey();
+    var list = [];
+    Object.keys(pd.months).forEach(function (m) {
+      var days = (pd.months[m] && pd.months[m].days) || {};
+      Object.keys(days).forEach(function (dk) {
+        if (dk < t) return;
+        var sh = days[dk];
+        if (!sh || sh.kind !== "shift") return;
+        var iv = shiftInterval(sh);
+        if (!iv) return;
+        list.push({ shift: sh, start: iv.start });
+      });
+    });
+    list.sort(function (a, b) { return a.start - b.start; });
+    return list.length ? list[0].shift : null;
+  }
+  function countShifts(months) {
+    var n = 0;
+    Object.keys(months || {}).forEach(function (m) {
+      var doc = months[m];
+      if (!doc || !doc.days) return;
+      Object.keys(doc.days).forEach(function (dk) {
+        if (doc.days[dk] && doc.days[dk].kind === "shift") n++;
+      });
+    });
+    return n;
+  }
+
+  /* ------------------------------------------------ изменения */
+  function confirmShift(date) {
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var sh = doc.days[date];
+    if (!sh) return;
+    sh.confirmed = true;
+    sh.updatedAt = Date.now();
+    doc.updatedAt = Date.now();
+    commitAction({ label: "Подтверждение смены", monthDocs: [{ month: month, doc: doc }] }).then(function (ok) {
+      if (ok) { ui.status = "Смена подтверждена"; renderInto(); }
+    });
+  }
+
+  function modalSaveEdit() {
+    var m = ui.modal;
+    if (!m || m.type !== "edit") return;
+    var date = m.date;
+    var kind = qval("schEditKind") || "shift";
+    var route = qval("schEditRoute");
+    var rt = qval("schEditReportTime");
+    var ht = qval("schEditHandoverTime");
+    var rp = qval("schEditReportPlace");
+    var hp = qval("schEditHandoverPlace");
+    if (kind === "shift" && (parseHM(rt) == null || parseHM(ht) == null)) {
+      notify("Укажите время явки и сдачи в формате ЧЧ:ММ", true);
+      return;
+    }
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var old = doc.days[date] || null;
+    var sh = normalizeShift({
+      id: old ? old.id : null, date: date, kind: kind, route: route,
+      reportTime: rt, handoverTime: ht, reportPlace: rp, handoverPlace: hp,
+      confirmed: false, source: old ? "correction" : "manual",
+      imported: old ? !!old.imported : false, updatedAt: Date.now()
+    }, date);
+    doc.days[date] = sh;
+    doc.updatedAt = Date.now();
+    var entries = [];
+    if (!old) {
+      entries.push(makeJournal(date, "add", "Добавление смены", "green",
+        "Добавлено: " + kindLabel(kind) + (route ? " · " + route : ""), null, snapShift(sh)));
+    } else {
+      var changes = [];
+      if ((old.route || "") !== (sh.route || "")) changes.push("маршрут");
+      if ((old.reportTime || "") !== (sh.reportTime || "") || (old.handoverTime || "") !== (sh.handoverTime || "")) changes.push("время");
+      if ((old.reportPlace || "") !== (sh.reportPlace || "") || (old.handoverPlace || "") !== (sh.handoverPlace || "")) changes.push("место");
+      if ((old.kind || "") !== (sh.kind || "")) changes.push("тип дня");
+      if (changes.length) {
+        var type = "edit_time", badge = "Правка времени", color = "amber";
+        if (sh.imported && old.imported) { type = "import_edit"; badge = "Правка импорта"; }
+        else if (changes.length > 1) { type = "edit_time"; badge = "Правка смены"; }
+        else if (changes[0] === "маршрут") { type = "edit_route"; badge = "Правка маршрута"; }
+        else if (changes[0] === "место") { type = "edit_place"; badge = "Правка места"; }
+        entries.push(makeJournal(date, type, badge, color,
+          "Изменено: " + changes.join(", "), snapShift(old), snapShift(sh)));
+      }
+    }
+    commitAction({
+      label: old ? "Правка смены" : "Добавление смены",
+      monthDocs: [{ month: month, doc: doc }],
+      journalEntries: entries
+    }).then(function (ok) {
+      if (ok) {
+        ui.modal = null;
+        ui.selectedDate = date;
+        ui.status = old ? "Смена изменена" : "Смена добавлена";
+        renderInto();
+      }
+    });
+  }
+
+  function deleteShift(date) {
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var sh = doc.days[date];
+    if (!sh) return;
+    if (!window.confirm("Удалить запись на " + fmtDateFull(date) + "? Её можно будет восстановить.")) return;
+    if (!Array.isArray(doc.trash)) doc.trash = [];
+    doc.trash.push({ id: sh.id, deletedAt: Date.now(), shift: clone(sh) });
+    delete doc.days[date];
+    doc.updatedAt = Date.now();
+    var entry = makeJournal(date, "delete", "Удаление смены", "red",
+      "Удалено: " + kindLabel(sh.kind) + (sh.route ? " · " + sh.route : ""), snapShift(sh), null);
+    commitAction({
+      label: "Удаление смены", monthDocs: [{ month: month, doc: doc }], journalEntries: [entry]
+    }).then(function (ok) {
+      if (ok) { ui.status = "Смена удалена"; renderInto(); }
+    });
+  }
+
+  function restoreTrashFromDoc(doc, month) {
+    if (!doc || !Array.isArray(doc.trash)) return null;
+    for (var i = doc.trash.length - 1; i >= 0; i--) {
+      var t = doc.trash[i];
+      if (t && t.shift && monthKeyOf(t.shift.date) === month) {
+        doc.trash.splice(i, 1);
+        return t;
+      }
+    }
+    return null;
+  }
+  function restoreTrash(date) {
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var item = restoreTrashFromDoc(doc, month);
+    if (!item) return;
+    var sh = normalizeShift(item.shift, item.shift.date);
+    if (doc.days[sh.date]) {
+      notify("На эту дату уже есть запись", true);
+      return;
+    }
+    sh.source = "correction";
+    sh.confirmed = false;
+    sh.updatedAt = Date.now();
+    doc.days[sh.date] = sh;
+    doc.updatedAt = Date.now();
+    var entry = makeJournal(sh.date, "restore", "Восстановление смены", "green",
+      "Восстановлено: " + kindLabel(sh.kind) + (sh.route ? " · " + sh.route : ""), null, snapShift(sh));
+    commitAction({
+      label: "Восстановление смены", monthDocs: [{ month: month, doc: doc }], journalEntries: [entry]
+    }).then(function (ok) {
+      if (ok) { ui.selectedDate = sh.date; ui.status = "Смена восстановлена"; renderInto(); }
+    });
+  }
+
+  function swapShiftsPure(months, from, to, mode) {
+    var fromMonth = monthKeyOf(from), toMonth = monthKeyOf(to);
+    if (!months[fromMonth]) return { ok: false, error: "На исходной дате нет записи" };
+    var docA = clone(months[fromMonth]);
+    var docB = fromMonth === toMonth ? docA : (months[toMonth] ? clone(months[toMonth]) : freshMonth(toMonth));
+    if (!docA.days) docA.days = {};
+    if (!docB.days) docB.days = {};
+    var shA = docA.days[from] || null;
+    var shB = docB.days[to] || null;
+    if (!shA) return { ok: false, error: "На исходной дате нет записи" };
+    var entries = [], label = "", docs = [];
+    var now = Date.now();
+    if (mode === "swap") {
+      if (!shB) return { ok: false, error: "На выбранной дате нет смены для обмена" };
+      var newA = normalizeShift(Object.assign({}, shB, {
+        id: shA.id, date: from, source: "swap", confirmed: false, updatedAt: now
+      }), from);
+      var newB = normalizeShift(Object.assign({}, shA, {
+        id: shB.id, date: to, source: "swap", confirmed: false, updatedAt: now
+      }), to);
+      docA.days[from] = newA;
+      docB.days[to] = newB;
+      label = "Обмен сменами";
+      entries.push(makeJournal(from, "swap", "Обмен сменами", "violet",
+        "Обмен: " + fmtDateFull(from) + " ↔ " + fmtDateFull(to),
+        { your: snapShift(shA), new: snapShift(shB) },
+        { your: snapShift(newA), new: snapShift(newB) },
+        { yourBefore: snapShift(shA), newBefore: snapShift(shB), yourAfter: snapShift(newA), newAfter: snapShift(newB) }));
+    } else {
+      if (shB) return { ok: false, error: "На выбранной дате уже есть запись. Используйте обмен." };
+      var moved = normalizeShift(Object.assign({}, shA, {
+        date: to, source: "correction", confirmed: false, updatedAt: now
+      }), to);
+      delete docA.days[from];
+      docB.days[to] = moved;
+      label = "Перенос смены";
+      entries.push(makeJournal(from, "move", "Перенос смены", "blue",
+        "Перенос: " + fmtDateFull(from) + " → " + fmtDateFull(to),
+        snapShift(shA), snapShift(moved)));
+    }
+    docA.updatedAt = now; docB.updatedAt = now;
+    if (fromMonth === toMonth) docs = [{ month: fromMonth, doc: docA }];
+    else docs = [{ month: fromMonth, doc: docA }, { month: toMonth, doc: docB }];
+    return { ok: true, label: label, docs: docs, entries: entries };
+  }
+
+  function modalSaveSwap() {
+    var m = ui.modal;
+    if (!m || m.type !== "swap") return;
+    var from = m.date;
+    var to = qval("schSwapDate");
+    var mode = qval("schSwapMode") || "swap";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) { notify("Выберите дату", true); return; }
+    if (to === from) { notify("Выберите другую дату", true); return; }
+    var res = swapShiftsPure(pd.months, from, to, mode);
+    if (!res.ok) { notify(res.error, true); return; }
+    commitAction({
+      label: res.label, monthDocs: res.docs, journalEntries: res.entries,
+      backupReason: mode === "swap" ? "Перед обменом сменами" : ""
+    }).then(function (ok) {
+      if (ok) {
+        ui.modal = null;
+        ui.selectedDate = from;
+        ui.status = res.label + " выполнено";
+        renderInto();
+      }
+    });
+  }
+
+  function modalSaveNorm() {
+    var m = ui.modal;
+    if (!m || m.type !== "norm") return;
+    var month = m.month;
+    var doc = getDoc(month);
+    var hRaw = qval("schNormHours");
+    var mRaw = qval("schNormMins");
+    var h = parseInt(hRaw, 10), mi = parseInt(mRaw, 10);
+    if (!isFinite(h) || h < 0 || !isFinite(mi) || mi < 0 || mi > 59) {
+      notify("Укажите норму: часы 0–744, минуты 0–59", true);
+      return;
+    }
+    doc.normOverrideMin = h * 60 + mi;
+    doc.updatedAt = Date.now();
+    commitAction({ label: "Ручная правка нормы", monthDocs: [{ month: month, doc: doc }] }).then(function (ok) {
+      if (ok) { ui.modal = null; ui.status = "Норма месяца изменена"; renderInto(); }
+    });
+  }
+
+  function resetNormAuto(month) {
+    var doc = getDoc(month);
+    doc.normOverrideMin = null;
+    doc.updatedAt = Date.now();
+    commitAction({ label: "Сброс нормы к авторасчёту", monthDocs: [{ month: month, doc: doc }] }).then(function (ok) {
+      if (ok) { ui.modal = null; ui.status = "Норма считается автоматически"; renderInto(); }
+    });
+  }
+
+  /* ------------------------------------------- экспорт / импорт / ICS */
+  function downloadFile(filename, content, mime) {
+    try {
+      var blob = new Blob([content], { type: mime || "application/json;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        try { document.body.removeChild(a); } catch (e) { }
+        try { URL.revokeObjectURL(url); } catch (e2) { }
+      }, 600);
+    } catch (e) {
+      notify("Не удалось сохранить файл: " + (e && e.message ? e.message : e), true);
+    }
+  }
+
+  function exportJSON() {
+    var payload = {
+      app: "metro81717",
+      kind: "schedule-export",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profileId: ui.profileId,
+      months: clone(pd.months)
+    };
+    downloadFile("metro81717-grafik-" + todayKey() + ".json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+    ui.status = "Экспорт JSON сохранён";
+    renderInto();
+  }
+
+  function validateImport(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Корень JSON должен быть объектом");
+    if (obj.app && obj.app !== "metro81717") throw new Error("Файл принадлежит другому приложению");
+    if (obj.kind && obj.kind !== "schedule-export") throw new Error("Неизвестный тип файла");
+    if (!obj.months || typeof obj.months !== "object" || Array.isArray(obj.months)) throw new Error("В файле нет объекта months");
+    var out = {};
+    Object.keys(obj.months).forEach(function (m) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new Error("Неверный ключ месяца: " + m);
+      var src = obj.months[m];
+      if (!src || typeof src !== "object" || Array.isArray(src)) throw new Error("Повреждён месяц " + m);
+      var days = {};
+      var srcDays = (src.days && typeof src.days === "object") ? src.days : {};
+      Object.keys(srcDays).forEach(function (dk) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || monthKeyOf(dk) !== m) throw new Error("Неверная дата " + dk);
+        var sh = srcDays[dk];
+        if (!sh || typeof sh !== "object") throw new Error("Повреждена запись " + dk);
+        var norm = normalizeShift(sh, dk);
+        norm.date = dk;
+        norm.imported = true;
+        if (norm.source === "manual") norm.source = "import";
+        days[dk] = norm;
+      });
+      var trash = [];
+      if (Array.isArray(src.trash)) {
+        src.trash.forEach(function (t) {
+          if (!t || !t.shift || !/^\d{4}-\d{2}-\d{2}$/.test(t.shift.date || "")) return;
+          trash.push({
+            id: String(t.id || t.shift.id || uid("d")),
+            deletedAt: Number(t.deletedAt) || Date.now(),
+            shift: normalizeShift(t.shift, t.shift.date)
+          });
+        });
+      }
+      var override = null;
+      if (src.normOverrideMin != null) {
+        var n = Number(src.normOverrideMin);
+        if (isFinite(n) && n >= 0 && n <= 44640) override = Math.round(n);
+      }
+      out[m] = {
+        key: "", profileId: ui.profileId, month: m, days: days, trash: trash,
+        normOverrideMin: override, updatedAt: Date.now()
+      };
+    });
+    return out;
+  }
+
+  function handleImportFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      importJsonText(String(reader.result || ""));
+    };
+    reader.onerror = function () { notify("Не удалось прочитать файл", true); };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function importJsonText(text) {
+    var obj;
+    try { obj = JSON.parse(text); }
+    catch (e) { notify("Ошибка JSON: " + e.message, true); return; }
+    var imported;
+    try { imported = validateImport(obj); }
+    catch (e) { notify("Проверка целостности не пройдена: " + e.message, true); return; }
+    if (!window.confirm("Импорт заменит графики и журнал текущего профиля. Продолжить?")) return;
+    var now = Date.now();
+    var docs = {};
+    Object.keys(imported).forEach(function (m) {
+      var d = imported[m];
+      d.profileId = ui.profileId;
+      d.key = monthKeyId(ui.profileId, m);
+      d.month = m;
+      d.updatedAt = now;
+      docs[m] = d;
+    });
+    Object.keys(pd.months).forEach(function (m) { if (!docs[m]) docs[m] = null; });
+    var monthDocs = Object.keys(docs).map(function (m) { return { month: m, doc: docs[m] }; });
+    var beforeCount = countShifts(pd.months);
+    var afterCount = countShifts(docs);
+    var entry = makeJournal(todayKey(), "import", "Импорт графика", "teal",
+      "Импортировано месяцев: " + Object.keys(imported).length + " · смен: " + afterCount + " (было: " + beforeCount + ")",
+      { months: Object.keys(pd.months).length, shifts: beforeCount },
+      { months: Object.keys(imported).length, shifts: afterCount }, null, ui.month);
+    commitAction({
+      label: "Импорт графика", monthDocs: monthDocs, journalEntries: [entry],
+      backupReason: "Перед импортом JSON"
+    }).then(function (ok) {
+      if (ok) {
+        ui.status = "Импорт выполнен";
+        renderInto();
+        notify(ui.status, false);
+      }
+    });
+  }
+
+  function applyImportedMonths(importedMonths, comment) {
+    var now = Date.now();
+    var docs = {};
+    Object.keys(importedMonths || {}).forEach(function (m) {
+      if (!/^\d{4}-\d{2}$/.test(m)) return;
+      var src = importedMonths[m] || {};
+      var existing = pd.months[m];
+      var doc = existing ? clone(existing) : freshMonth(m);
+      if (!doc.days) doc.days = {};
+      if (!Array.isArray(doc.trash)) doc.trash = [];
+      var srcDays = (src.days && typeof src.days === "object") ? src.days : {};
+      Object.keys(srcDays).forEach(function (dk) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || monthKeyOf(dk) !== m) return;
+        var raw = srcDays[dk];
+        if (!raw || typeof raw !== "object") return;
+        var old = doc.days[dk];
+        var sh = normalizeShift(raw, dk);
+        if (old && old.id) sh.id = old.id;
+        sh.imported = true;
+        sh.source = "import";
+        sh.confirmed = false;
+        sh.updatedAt = now;
+        doc.days[dk] = sh;
+      });
+      Object.keys(doc.days).forEach(function (dk) {
+        if (!srcDays[dk]) {
+          var gone = doc.days[dk];
+          doc.trash.push({ id: gone.id, deletedAt: now, shift: clone(gone) });
+          delete doc.days[dk];
+        }
+      });
+      doc.updatedAt = now;
+      docs[m] = doc;
+    });
+    var months = Object.keys(docs);
+    if (!months.length) return Promise.resolve(false);
+    var monthDocs = months.map(function (m) { return { month: m, doc: docs[m] }; });
+    var beforeCount = countShifts(pd.months);
+    var afterMap = clone(pd.months);
+    months.forEach(function (m) { afterMap[m] = docs[m]; });
+    var afterCount = countShifts(afterMap);
+    var entry = makeJournal(todayKey(), "import", "Импорт графика", "teal",
+      comment || ("Импорт из фото (OCR): смен " + afterCount + " (было: " + beforeCount + ")"),
+      { months: Object.keys(pd.months).length, shifts: beforeCount },
+      { months: Object.keys(afterMap).length, shifts: afterCount }, null, ui.month);
+    return commitAction({
+      label: "Импорт из фото (OCR)", monthDocs: monthDocs, journalEntries: [entry],
+      backupReason: "Перед импортом фото (OCR)"
+    }).then(function (ok) {
+      if (ok) { ui.status = "Импорт из фото применён"; renderInto(); }
+      return ok;
+    });
+  }
+
+  function absToICS(absMin) {
+    var d = new Date(absMin * 60000);
+    return d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) +
+      "T" + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + "00";
+  }
+  function icsEscape(s) {
+    return String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  }
+  function exportICS(date) {
+    var sh = (pd.months[monthKeyOf(date)] && pd.months[monthKeyOf(date)].days && pd.months[monthKeyOf(date)].days[date]);
+    if (!sh || sh.kind !== "shift") { notify("Нет смены для экспорта в календарь", true); return; }
+    var iv = shiftInterval(sh);
+    if (!iv) { notify("У смены не указано время", true); return; }
+    var stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    var summary = "Смена" + (sh.route ? " · " + sh.route : "");
+    var location = sh.reportPlace ? ("Явка: " + sh.reportPlace) : "";
+    var desc = "Явка: " + (sh.reportTime || "—") + (sh.reportPlace ? " (" + sh.reportPlace + ")" : "") +
+      " · Сдача: " + (sh.handoverTime || "—") + (sh.handoverPlace ? " (" + sh.handoverPlace + ")" : "");
+    var lines = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Metro 81-717//Schedule//RU", "CALSCALE:GREGORIAN",
+      "BEGIN:VEVENT", "UID:" + sh.id + "@metro81717", "DTSTAMP:" + stamp,
+      "DTSTART:" + absToICS(iv.start), "DTEND:" + absToICS(iv.end),
+      "SUMMARY:" + icsEscape(summary), "LOCATION:" + icsEscape(location), "DESCRIPTION:" + icsEscape(desc),
+      "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT1H30M", "DESCRIPTION:" + icsEscape("Напоминание о смене за 1,5 ч"), "END:VALARM",
+      "END:VEVENT", "END:VCALENDAR"
+    ];
+    downloadFile("smena-" + date + ".ics", lines.join("\r\n"), "text/calendar;charset=utf-8");
+    ui.status = "Файл .ics сохранён (напоминание за 1,5 ч)";
+    renderInto();
+  }
+
+  function shiftToText(sh) {
+    if (!sh) return "";
+    var parts = [fmtDateFull(sh.date), kindLabel(sh.kind)];
+    if (sh.route) parts.push("Маршрут: " + sh.route);
+    if (sh.kind === "shift") {
+      parts.push("Явка: " + (sh.reportTime || "—") + (sh.reportPlace ? " (" + sh.reportPlace + ")" : ""));
+      parts.push("Сдача: " + (sh.handoverTime || "—") + (sh.handoverPlace ? " (" + sh.handoverPlace + ")" : ""));
+      parts.push("Продолжительность: " + fmtText(sh.durationMin));
+    }
+    return parts.join("\n");
+  }
+  function copyShift(date) {
+    var sh = pd.months[monthKeyOf(date)] && pd.months[monthKeyOf(date)].days && pd.months[monthKeyOf(date)].days[date];
+    if (!sh) return;
+    var text = shiftToText(sh);
+    function done() { notify("Смена скопирована", false); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () { fallbackCopy(text, done); });
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    try {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      document.body.removeChild(area);
+      done();
+    } catch (e) { notify("Не удалось скопировать", true); }
+  }
+
+  function restoreBackup(id) {
+    var b = null;
+    for (var i = 0; i < pd.backups.length; i++) if (pd.backups[i].id === id) b = pd.backups[i];
+    if (!b || !b.snapshot) return;
+    if (!window.confirm("Восстановить резервную копию от " + fmtStamp(b.ts) + "? Текущие графики и журнал профиля будут заменены.")) return;
+    var snap = b.snapshot;
+    var months = snap.months || {};
+    var journal = snap.journal || [];
+    var ops = { put: [], del: [] };
+    Object.keys(pd.months).forEach(function (m) { ops.del.push({ store: "schedules", key: monthKeyId(ui.profileId, m) }); });
+    pd.journal.forEach(function (j) { ops.del.push({ store: "journal", key: j.id }); });
+    Object.keys(months).forEach(function (m) { ops.put.push({ store: "schedules", value: months[m] }); });
+    journal.forEach(function (j) { ops.put.push({ store: "journal", value: j }); });
+    runWrite(ops).then(function () {
+      pd.months = clone(months);
+      pd.journal = clone(journal);
+      pd.journal.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      ui.undo[ui.profileId] = [];
+      ui.redo[ui.profileId] = [];
+      ui.modal = null;
+      ui.status = "Резервная копия восстановлена";
+      renderInto();
+      notify(ui.status, false);
+    }).catch(handleError);
+  }
+
+  /* ------------------------------------------------ профили */
+  function doSwitchProfile(id) {
+    ui.profileId = id;
+    saveUISettings();
+    return loadProfileData(id).then(function () {
+      ui.modal = null;
+      ui.selectedDate = null;
+      ui.status = "Профиль: " + profileName(id);
+      renderInto();
+      notify(ui.status, false);
+    }).catch(handleError);
+  }
+  function profileSwitchClick(id) {
+    var p = null;
+    for (var i = 0; i < profilesList.length; i++) if (profilesList[i].id === id) p = profilesList[i];
+    if (!p) return;
+    if (id === ui.profileId) { ui.modal = null; renderInto(); return; }
+    if (p.isBase || !p.pinHash) { doSwitchProfile(id); return; }
+    ui.modal = { type: "profiles", targetId: id, error: "" };
+    renderInto();
+  }
+  function submitProfilePin() {
+    var m = ui.modal;
+    if (!m || m.type !== "profiles" || !m.targetId) return;
+    var p = null;
+    for (var i = 0; i < profilesList.length; i++) if (profilesList[i].id === m.targetId) p = profilesList[i];
+    if (!p) return;
+    var pin = qval("schProfilePin").trim();
+    sha256Hex((p.pinSalt || "") + ":" + pin).then(function (hash) {
+      if (hash !== p.pinHash) {
+        ui.modal = { type: "profiles", targetId: m.targetId, error: "Неверный PIN" };
+        renderInto();
+        return;
+      }
+      doSwitchProfile(p.id);
+    }).catch(function (e) { notify("Ошибка проверки PIN: " + e.message, true); });
+  }
+  function createProfile() {
+    var name = qval("schProfileName").trim();
+    var pin = qval("schProfilePinNew").trim();
+    if (!name) { ui.modal = { type: "profiles", targetId: null, error: "Укажите название профиля" }; renderInto(); return; }
+    if (!/^\d{4,8}$/.test(pin)) { ui.modal = { type: "profiles", targetId: null, error: "PIN — от 4 до 8 цифр" }; renderInto(); return; }
+    var salt = randomSaltHex();
+    sha256Hex(salt + ":" + pin).then(function (hash) {
+      var p = {
+        id: uid("p"), name: name.slice(0, 40), pinSalt: salt, pinHash: hash,
+        isBase: false, createdAt: Date.now()
+      };
+      return runWrite({ put: [{ store: "profiles", value: p }] }).then(function () {
+        profilesList.push(p);
+        ui.modal = { type: "profiles", targetId: null, error: "" };
+        renderInto();
+        notify("Профиль создан", false);
+      });
+    }).catch(function (e) { handleError(e); });
+  }
+  function deleteProfile(id) {
+    var p = null;
+    for (var i = 0; i < profilesList.length; i++) if (profilesList[i].id === id) p = profilesList[i];
+    if (!p || p.isBase) return;
+    if (!window.confirm("Удалить профиль «" + (p.name || "") + "» вместе с его графиками и журналом?")) return;
+    Promise.all([dbGetAll("schedules"), dbGetAll("journal"), dbGetAll("backups")]).then(function (res) {
+      var ops = { put: [], del: [] };
+      (res[0] || []).forEach(function (m) { if (m.profileId === id) ops.del.push({ store: "schedules", key: m.key }); });
+      (res[1] || []).forEach(function (j) { if (j.profileId === id) ops.del.push({ store: "journal", key: j.id }); });
+      (res[2] || []).forEach(function (b) { if (b.profileId === id) ops.del.push({ store: "backups", key: b.id }); });
+      ops.del.push({ store: "profiles", key: id });
+      return runWrite(ops);
+    }).then(function () {
+      profilesList = profilesList.filter(function (x) { return x.id !== id; });
+      delete ui.undo[id]; delete ui.redo[id];
+      if (ui.profileId === id) return doSwitchProfile(BASE_PROFILE);
+      ui.modal = { type: "profiles", targetId: null, error: "" };
+      renderInto();
+    }).catch(handleError);
+  }
+
+  /* --------------------------------------------------- отрисовка */
+  function renderNearest() {
+    var sh = findNearestShift();
+    var body;
+    if (!sh) {
+      body = '<div class="sch-nearest-empty">Ближайшая смена не назначена. Добавьте смену в календаре.</div>';
+    } else {
+      var iv = shiftInterval(sh);
+      var dur = iv ? iv.dur : 0;
+      var statusCls = sh.confirmed ? "ok" : "warn";
+      var statusTxt = sh.confirmed ? "✓ Подтверждена" : "⚠ Требует сверки";
+      body = '<div class="sch-nearest-grid">' +
+        '<div><span class="sch-k">Дата</span><b>' + esc(fmtDateFull(sh.date)) + '</b></div>' +
+        '<div><span class="sch-k">Маршрут</span><b>' + esc(sh.route || "Не указан") + '</b></div>' +
+        '<div><span class="sch-k">Время</span><b>' + esc((sh.reportTime || "—") + " – " + (sh.handoverTime || "—") + (dur ? " · " + fmtHM(dur) : "")) + '</b></div>' +
+        '<div><span class="sch-k">Место явки</span><b>' + esc(sh.reportPlace || "—") + '</b></div>' +
+        '<div><span class="sch-k">Статус</span><b class="sch-status ' + statusCls + '">' + statusTxt + '</b></div>' +
+        '</div>';
+    }
+    return '<div class="sch-card sch-nearest"><div class="sch-nearest-title">Ближайшая смена</div>' + body + '</div>';
+  }
+
+  function renderMonthNav(showToday) {
+    return '<div class="sch-monthnav">' +
+      '<button type="button" class="sch-icon-btn" data-sch-month-nav="-1" aria-label="Предыдущий месяц">←</button>' +
+      '<div class="sch-month-label">' + esc(fmtMonth(ui.month)) + '</div>' +
+      '<button type="button" class="sch-icon-btn" data-sch-month-nav="1" aria-label="Следующий месяц">→</button>' +
+      (showToday ? '<button type="button" class="btn ghost small" data-sch-month-nav="today">Сегодня</button>' : '') +
+      '</div>';
+  }
+
+  function renderSummaryCards(s) {
+    var deltaCls = s.deltaMin >= 0 ? "ok" : "bad";
+    var deltaSign = s.deltaMin >= 0 ? "+" : "−";
+    return '<div class="sch-summary">' +
+      '<div class="sch-stat-card"><span class="sch-k">Отработано</span>' +
+        '<b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Норма месяца</span>' +
+        '<b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт · 36 ч/нед') + '</small>' +
+        '<button type="button" class="sch-link-btn" data-sch-norm-edit="1">Изменить</button></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Переработка</span>' +
+        '<b class="' + deltaCls + '">' + deltaSign + esc(fmtHM(Math.abs(s.deltaMin))) + '</b>' +
+        '<small>' + deltaSign + esc(fmtDecimal(Math.abs(s.deltaMin))) + ' ч</small></div>' +
+      '</div>';
+  }
+
+  function dayCellHtml(dk, y, m, d, days, restMap) {
+    var sh = days[dk];
+    var cls = "sch-cell";
+    if (dk === todayKey()) cls += " today";
+    if (dk === ui.selectedDate) cls += " selected";
+    var dots = "";
+    var sub = "";
+    if (sh) {
+      if (sh.kind === "shift") {
+        var iv = shiftInterval(sh);
+        var isNight = iv ? (nightMinutes(iv.start, iv.end) > 0) : false;
+        var rest = restMap[dk];
+        var viol = !!(rest && rest.violation);
+        cls += " has-shift";
+        if (viol) cls += " violation";
+        if (sh.source === "swap" || sh.source === "correction") cls += " edited";
+        if (!sh.confirmed) cls += " unconfirmed";
+        dots += '<span class="sch-dot dot-shift" title="Смена"></span>';
+        if (isNight) dots += '<span class="sch-dot dot-night" title="Ночная смена"></span>';
+        if (viol) dots += '<span class="sch-dot dot-violation" title="Нарушение нормы отдыха"></span>';
+        if (sh.source === "swap" || sh.source === "correction") dots += '<span class="sch-dot dot-edit" title="Обмен / правка"></span>';
+        if (!sh.confirmed) dots += '<span class="sch-dot dot-unseen" title="Не просмотрено"></span>';
+        sub = '<span class="sch-cell-route">' + esc((sh.route || "Смена").slice(0, 9)) + '</span>';
+      } else {
+        cls += " off";
+        dots += '<span class="sch-dot dot-off" title="' + esc(kindLabel(sh.kind)) + '"></span>';
+        sub = '<span class="sch-cell-route">' + esc(sh.kind === "off" ? "В" : (sh.kind === "vacation" ? "ОТ" : "Б")) + '</span>';
+      }
+    }
+    return '<button type="button" class="' + cls + '" data-sch-day="' + esc(dk) + '">' +
+      '<span class="sch-cell-num">' + d + '</span>' + sub +
+      '<span class="sch-cell-dots">' + dots + '</span></button>';
+  }
+
+  function renderCalendarGrid(s) {
+    var p = splitMonth(ui.month);
+    var dim = daysInMonth(p.y, p.m);
+    var firstDow = dowOf(p.y, p.m, 1);
+    var offset = (firstDow + 6) % 7;
+    var restMap = computeRestMap();
+    var days = (s.doc && s.doc.days) || {};
+    var html = '<div class="sch-grid">';
+    WEEK_SHORT.forEach(function (w) { html += '<div class="sch-wd">' + w + '</div>'; });
+    for (var i = 0; i < offset; i++) html += '<div class="sch-cell sch-cell-empty"></div>';
+    for (var d = 1; d <= dim; d++) {
+      html += dayCellHtml(keyOf(p.y, p.m, d), p.y, p.m, d, days, restMap);
+    }
+    var tail = (offset + dim) % 7;
+    if (tail) for (var k = tail; k < 7; k++) html += '<div class="sch-cell sch-cell-empty"></div>';
+    html += '</div>';
+    return html;
+  }
+
+  function renderCalendarTable(s) {
+    var p = splitMonth(ui.month);
+    var dim = daysInMonth(p.y, p.m);
+    var days = (s.doc && s.doc.days) || {};
+    var rows = "";
+    for (var d = 1; d <= dim; d++) {
+      var dk = keyOf(p.y, p.m, d);
+      var sh = days[dk];
+      if (!sh) continue;
+      rows += '<tr data-sch-day="' + esc(dk) + '"><td>' + esc(pad2(d) + "." + pad2(p.m)) + '</td>' +
+        '<td>' + esc(sh.kind === "shift" ? (sh.route || "—") : kindLabel(sh.kind)) + '</td>' +
+        '<td>' + esc(sh.reportTime || "—") + '</td><td>' + esc(sh.handoverTime || "—") + '</td>' +
+        '<td>' + esc((sh.reportPlace || "—") + " / " + (sh.handoverPlace || "—")) + '</td>' +
+        '<td>' + (sh.kind === "shift" ? esc(fmtHM(sh.durationMin)) : "—") + '</td>' +
+        '<td>' + esc(sourceLabel(sh.source)) + '</td></tr>';
+    }
+    if (!rows) return '<div class="sch-empty">В этом месяце записей пока нет.</div>';
+    return '<div class="sch-table-wrap"><table class="sch-table"><thead><tr>' +
+      '<th>Дата</th><th>Маршрут</th><th>Явка</th><th>Сдача</th><th>Место</th><th>Часы</th><th>Источник</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function renderSelectedCard(restMap) {
+    var date = ui.selectedDate;
+    if (!date) return '<div class="sch-card sch-selected"><div class="sch-empty">Выберите дату в календаре.</div></div>';
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var sh = doc.days[date];
+    var html = '<div class="sch-card sch-selected">';
+    html += '<div class="sch-selected-head"><h3>' + esc(fmtDateFull(date)) + '</h3>';
+    if (sh && sh.kind === "shift") {
+      html += '<span class="sch-confirm-chip ' + (sh.confirmed ? "ok" : "warn") + '">' + (sh.confirmed ? "✓ Подтверждена" : "⚠ Требует сверки") + '</span>';
+    }
+    html += '</div>';
+    if (!sh) {
+      html += '<div class="sch-empty-inline">Смены нет</div>' +
+        '<div class="sch-actions"><button type="button" class="btn primary small" data-sch-add="' + esc(date) + '">+ Добавить смену</button></div>';
+    } else if (sh.kind !== "shift") {
+      html += '<div class="sch-record"><div class="sch-row"><span class="sch-k">Тип дня</span><b>' + esc(kindLabel(sh.kind)) + '</b></div>' +
+        (sh.route ? '<div class="sch-row"><span class="sch-k">Примечание</span><b>' + esc(sh.route) + '</b></div>' : '') +
+        '<div class="sch-row"><span class="sch-k">Источник данных</span><span class="sch-source">' + esc(sourceLabel(sh.source)) + '</span></div></div>' +
+        '<div class="sch-actions"><button type="button" class="btn ghost small" data-sch-edit="' + esc(date) + '">Изменить</button>' +
+        '<button type="button" class="btn ghost small danger" data-sch-delete="' + esc(date) + '">Удалить</button></div>';
+    } else {
+      var iv = shiftInterval(sh);
+      var dur = iv ? iv.dur : 0;
+      html += '<div class="sch-record">' +
+        '<div class="sch-row"><span class="sch-k">Маршрут</span><b>' + esc(sh.route || "Не указан") + '</b></div>' +
+        '<div class="sch-row"><span class="sch-k">Явка</span><b>' + esc((sh.reportTime || "—") + (sh.reportPlace ? " · " + sh.reportPlace : "")) + '</b></div>' +
+        '<div class="sch-row"><span class="sch-k">Сдача</span><b>' + esc((sh.handoverTime || "—") + (sh.handoverPlace ? " · " + sh.handoverPlace : "")) + '</b></div>' +
+        '<div class="sch-row"><span class="sch-k">Продолжительность</span><b>' + esc(fmtHM(dur) + " (" + fmtText(dur) + ")") + '</b></div>' +
+        '<div class="sch-row"><span class="sch-k">Источник данных</span><span class="sch-source">' + esc(sourceLabel(sh.source)) + '</span></div>' +
+        '</div>';
+      var rest = restMap[date];
+      if (rest && rest.nextDate) {
+        if (rest.violation) {
+          html += '<div class="sch-rest bad">⚠ Нарушение нормы отдыха после смены: недосып ' + esc(fmtText(rest.deficit)) +
+            ' (отдых ' + esc(fmtText(rest.gapMin)) + ' вместо 12:00, следующая смена ' + esc(fmtDateFull(rest.nextDate)) + ')</div>';
+        } else {
+          html += '<div class="sch-rest ok">✓ Отдых после смены: ' + esc(fmtText(rest.gapMin)) + ' (норма ≥ 12:00)</div>';
+        }
+      } else {
+        html += '<div class="sch-rest">Отдых после смены: следующая смена не указана</div>';
+      }
+      html += '<div class="sch-actions">';
+      if (!sh.confirmed) html += '<button type="button" class="btn primary small" data-sch-confirm="' + esc(date) + '">✓ Ознакомлен / Подтвердить</button>';
+      html += '<button type="button" class="btn ghost small" data-sch-swap="' + esc(date) + '">⇄ Обменять / Перенести</button>' +
+        '<button type="button" class="btn ghost small" data-sch-edit="' + esc(date) + '">Изменить</button>' +
+        '<button type="button" class="btn ghost small" data-sch-copy="' + esc(date) + '">Копировать</button>' +
+        '<button type="button" class="btn ghost small danger" data-sch-delete="' + esc(date) + '">Удалить</button>' +
+        '<button type="button" class="btn ghost small" data-sch-ics="' + esc(date) + '">📅 В Календарь телефона (.ics)</button>';
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderCalendarTab() {
+    var s = calcMonthSummary(ui.month);
+    var doc = s.doc;
+    var trash = Array.isArray(doc.trash) ? doc.trash.length : 0;
+    var html = renderMonthNav(true) + renderSummaryCards(s) +
+      '<div class="sch-card sch-calendar-card">' +
+      '<div class="sch-calendar-tools">' +
+        '<div class="seg sch-viewseg">' +
+          '<button type="button" class="' + (ui.viewMode === "grid" ? "active" : "") + '" data-sch-viewmode="grid">Сетка</button>' +
+          '<button type="button" class="' + (ui.viewMode === "table" ? "active" : "") + '" data-sch-viewmode="table">Таблица выписки</button>' +
+        '</div>' +
+      '</div>' +
+      (ui.viewMode === "table" ? renderCalendarTable(s) : renderCalendarGrid(s)) +
+      '</div>' +
+      renderSelectedCard(computeRestMap()) +
+      '<div class="sch-foot-actions">' +
+        '<button type="button" class="btn ghost small" data-sch-export="1">Экспорт JSON</button>' +
+        '<button type="button" class="btn ghost small" data-sch-import="1">Импорт JSON</button>' +
+        '<button type="button" class="btn ghost small" data-sch-ocr="1">📷 Импорт фото</button>' +
+        '<button type="button" class="btn ghost small" data-sch-backups="1">Резервные копии (' + pd.backups.length + ')</button>' +
+        (trash ? '<button type="button" class="btn ghost small" data-sch-restore-trash="' + esc(ui.month) + '">↶ Восстановить удалённую (' + trash + ')</button>' : '') +
+      '</div>';
+    return html;
+  }
+
+  function renderSnapshot(snap) {
+    if (!snap) return '<div class="sch-snap-empty">Записи не было</div>';
+    var lines = [];
+    if (snap.date) lines.push((snap.kind && snap.kind !== "shift" ? kindLabel(snap.kind) : "Смена") + " · " + fmtDateFull(snap.date));
+    if (snap.route) lines.push("Маршрут: " + snap.route);
+    if (snap.kind === "shift" || snap.reportTime || snap.handoverTime) {
+      lines.push("Явка: " + (snap.reportTime || "—") + (snap.reportPlace ? " (" + snap.reportPlace + ")" : ""));
+      lines.push("Сдача: " + (snap.handoverTime || "—") + (snap.handoverPlace ? " (" + snap.handoverPlace + ")" : ""));
+      if (snap.durationMin) lines.push("Часы: " + fmtHM(snap.durationMin));
+    }
+    if (!lines.length) return '<div class="sch-snap-empty">Нет данных</div>';
+    return '<ul class="sch-snap-list">' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join("") + '</ul>';
+  }
+
+  function renderJournalCard(e) {
+    var html = '<div class="sch-card sch-jcard">' +
+      '<div class="sch-jhead"><span class="sch-jtime">' + esc(fmtStamp(e.ts)) + '</span>' +
+      '<span class="sch-badge badge-' + esc(e.color || "teal") + '">' + esc(e.badge || "Изменение") + '</span></div>' +
+      (e.comment ? '<div class="sch-jcomment">' + esc(e.comment) + '</div>' : '');
+    if (e.type === "swap" && e.extra) {
+      var ex = e.extra;
+      html += '<div class="sch-swap-sides">' +
+        '<div class="sch-swap-side"><div class="sch-swap-label">Твоя смена</div>' +
+          '<div class="sch-compare"><div class="sch-snap old"><span class="sch-snap-tag">БЫЛО</span>' + renderSnapshot(ex.yourBefore) + '</div>' +
+          '<div class="sch-arrow">→</div>' +
+          '<div class="sch-snap new"><span class="sch-snap-tag">СТАЛО</span>' + renderSnapshot(ex.yourAfter) + '</div></div></div>' +
+        '<div class="sch-swap-side"><div class="sch-swap-label">Новая смена</div>' +
+          '<div class="sch-compare"><div class="sch-snap old"><span class="sch-snap-tag">БЫЛО</span>' + renderSnapshot(ex.newBefore) + '</div>' +
+          '<div class="sch-arrow">→</div>' +
+          '<div class="sch-snap new"><span class="sch-snap-tag">СТАЛО</span>' + renderSnapshot(ex.newAfter) + '</div></div></div>' +
+        '</div>';
+    } else if (e.type === "import") {
+      html += '<div class="sch-compare"><div class="sch-snap old"><span class="sch-snap-tag">БЫЛО</span>' + renderImportSnap(e.before) + '</div>' +
+        '<div class="sch-arrow">→</div><div class="sch-snap new"><span class="sch-snap-tag">СТАЛО</span>' + renderImportSnap(e.after) + '</div></div>';
+    } else {
+      html += '<div class="sch-compare"><div class="sch-snap old"><span class="sch-snap-tag">БЫЛО</span>' + renderSnapshot(e.before) + '</div>' +
+        '<div class="sch-arrow">→</div><div class="sch-snap new"><span class="sch-snap-tag">СТАЛО</span>' + renderSnapshot(e.after) + '</div></div>';
+    }
+    html += '</div>';
+    return html;
+  }
+  function renderImportSnap(s) {
+    if (!s) return '<div class="sch-snap-empty">Нет данных</div>';
+    return '<ul class="sch-snap-list"><li>Месяцев: ' + esc(s.months || 0) + '</li><li>Смен: ' + esc(s.shifts || 0) + '</li></ul>';
+  }
+
+  function renderJournalTab() {
+    var list = pd.journal.filter(function (e) { return e.month === ui.month; });
+    list.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    var swaps = list.filter(function (e) { return e.type === "swap"; }).length;
+    var html = renderMonthNav(false) +
+      '<div class="sch-summary sch-summary-2">' +
+        '<div class="sch-stat-card"><span class="sch-k">Изменений за месяц</span><b>' + list.length + '</b></div>' +
+        '<div class="sch-stat-card"><span class="sch-k">Обменов сменами</span><b>' + swaps + '</b></div>' +
+      '</div>';
+    if (!list.length) {
+      html += '<div class="sch-card sch-empty">В этом месяце изменений графика пока нет</div>';
+      return html;
+    }
+    html += '<div class="sch-jlist">' + list.map(renderJournalCard).join("") + '</div>';
+    return html;
+  }
+
+  function renderStatsTab() {
+    var s = calcMonthSummary(ui.month);
+    var deltaSign = s.deltaMin >= 0 ? "+" : "−";
+    var deltaCls = s.deltaMin >= 0 ? "ok" : "bad";
+    var html = renderMonthNav(false) + '<div class="sch-stats">' +
+      '<div class="sch-stat-card"><span class="sch-k">Норма месяца</span><b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт') + '</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Отработано</span><b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Переработка / недоработка</span><b class="' + deltaCls + '">' + deltaSign + esc(fmtHM(Math.abs(s.deltaMin))) + '</b><small>' + deltaSign + esc(fmtDecimal(Math.abs(s.deltaMin))) + ' ч</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Ночные часы (22:00–06:00)</span><b>' + esc(fmtHM(s.nightMin)) + '</b><small>' + esc(fmtText(s.nightMin)) + '</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Смены / выходные, ОТ, Б</span><b>' + s.shifts + ' / ' + s.offDays + '</b></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Предпраздничные часы</span><b>' + s.preDays + ' дн. · −' + esc(fmtDecimal(s.preReductionMin)) + ' ч</b>' +
+        '<label class="sch-check"><input type="checkbox" data-sch-preholiday="1"' + (ui.preHoliday ? ' checked' : '') + '> −1 ч за предпраздничный день</label></div>' +
+      '</div>' +
+      '<div class="sch-card sch-violations"><h3>Нарушения отдыха (норма ≥ 12:00 между сменами)</h3>';
+    if (!s.violations.length) {
+      html += '<div class="sch-empty-inline">Нарушений не найдено.</div>';
+    } else {
+      html += '<ul class="sch-violation-list">' + s.violations.map(function (v) {
+        return '<li><b>' + esc(fmtDateFull(v.date)) + '</b> — недосып ' + esc(fmtText(v.deficit)) +
+          ' (отдых ' + esc(fmtText(v.gapMin)) + ', следующая смена ' + esc(fmtDateFull(v.nextDate)) + ')</li>';
+      }).join("") + '</ul>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /* --------------------------------------------------- модальные окна */
+  function optionsHtml(values, current) {
+    return values.map(function (v) {
+      return '<option value="' + esc(v.value) + '"' + (v.value === current ? ' selected' : '') + '>' + esc(v.label) + '</option>';
+    }).join("");
+  }
+  function placesList() {
+    return [{ value: "", label: "—" }, { value: "Д", label: "Д" }, { value: "М", label: "М" }, { value: "Мко", label: "Мко" }];
+  }
+  function renderEditModal() {
+    var m = ui.modal;
+    var date = m.date;
+    var doc = pd.months[monthKeyOf(date)];
+    var sh = doc && doc.days ? doc.days[date] : null;
+    if (!sh) sh = m.isNew ? { kind: "shift" } : { kind: "shift" };
+    var kindVal = sh.kind || "shift";
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>' + (doc && doc.days && doc.days[date] ? "Изменить запись" : "Новая запись") + ' · ' + esc(fmtDateFull(date)) + '</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      '<label>Тип дня<select id="schEditKind">' + optionsHtml([
+        { value: "shift", label: "Смена" }, { value: "off", label: "Выходной (В)" },
+        { value: "vacation", label: "Отпуск (ОТ)" }, { value: "sick", label: "Больничный (Б)" }
+      ], kindVal) + '</select></label>' +
+      '<label>Маршрут<input id="schEditRoute" type="text" maxlength="80" placeholder="Например: 1" value="' + esc(sh.route || "") + '"></label>' +
+      '<div class="sch-form-row"><label>Явка<input id="schEditReportTime" type="time" value="' + esc(sh.reportTime || "") + '"></label>' +
+      '<label>Сдача<input id="schEditHandoverTime" type="time" value="' + esc(sh.handoverTime || "") + '"></label></div>' +
+      '<div class="sch-form-row"><label>Место явки<select id="schEditReportPlace">' + optionsHtml(placesList(), sh.reportPlace || "") + '</select></label>' +
+      '<label>Место сдачи<select id="schEditHandoverPlace">' + optionsHtml(placesList(), sh.handoverPlace || "") + '</select></label></div>' +
+      '<p class="sch-hint">Если время сдачи раньше времени явки, смена считается переходящей через 00:00. Отметки В/ОТ/Б не дают отработанных часов и уменьшают норму месяца.</p>' +
+      '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
+      '<button type="button" class="btn primary small" data-sch-edit-save="1">Сохранить</button></div>' +
+      '</div></div></div>';
+  }
+  function renderSwapModal() {
+    var m = ui.modal;
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Обмен / перенос · ' + esc(fmtDateFull(m.date)) + '</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      '<label>Дата обмена или переноса<input id="schSwapDate" type="date" value=""></label>' +
+      '<label>Действие<select id="schSwapMode">' + optionsHtml([
+        { value: "swap", label: "Обменять смены местами" }, { value: "move", label: "Перенести смену на другую дату" }
+      ], "swap") + '</select></label>' +
+      '<p class="sch-hint">При обмене меняются маршрут, время и места явки/сдачи. Соседние смены пересчитываются заново, включая стыки месяцев.</p>' +
+      '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
+      '<button type="button" class="btn primary small" data-sch-swap-save="1">Применить</button></div>' +
+      '</div></div></div>';
+  }
+  function renderNormModal() {
+    var m = ui.modal;
+    var month = m.month;
+    var doc = getDoc(month);
+    var auto = calcNormMinutes(month, doc, ui.preHoliday);
+    var manual = doc.normOverrideMin != null && isFinite(Number(doc.normOverrideMin));
+    var cur = manual ? Math.round(Number(doc.normOverrideMin)) : auto.normMin;
+    var h = Math.floor(cur / 60), mi = cur % 60;
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Норма месяца · ' + esc(fmtMonth(month)) + '</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      '<p class="sch-hint">Авторасчёт для 36-часовой недели (7,2 ч в рабочий день, −1 ч в предпраздничный) с учётом отпуска и больничного. Праздники РФ: 1–8 января, 23 февраля, 8 марта, 1 и 9 мая, 12 июня, 4 ноября. Переносы выходных и особые графики задайте вручную.</p>' +
+      '<div class="sch-form-row"><label>Часы<input id="schNormHours" type="number" min="0" max="744" step="1" value="' + h + '"></label>' +
+      '<label>Минуты<input id="schNormMins" type="number" min="0" max="59" step="1" value="' + mi + '"></label></div>' +
+      '<p class="sch-hint">Авторасчёт сейчас: ' + esc(fmtHM(auto.normMin)) + ' (' + esc(fmtText(auto.normMin)) + ').</p>' +
+      '<div class="sch-modal-actions">' + (manual ? '<button type="button" class="btn ghost small" data-sch-norm-auto="1">Сбросить к авторасчёту</button>' : '') +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
+      '<button type="button" class="btn primary small" data-sch-norm-save="1">Сохранить</button></div>' +
+      '</div></div></div>';
+  }
+  function renderProfilesModal() {
+    var m = ui.modal;
+    var list = profilesList.map(function (p) {
+      var isCur = p.id === ui.profileId;
+      return '<div class="sch-profile-row"><div><b>' + esc(p.name || "Профиль") + '</b>' +
+        '<small>' + (p.isBase ? 'базовый · вход без PIN' : 'локальный профиль · защищён PIN') + '</small></div>' +
+        '<div class="sch-profile-btns">' + (isCur ? '<span class="sch-source">Текущий</span>' :
+          '<button type="button" class="btn ghost small" data-sch-profile-switch="' + esc(p.id) + '">Войти</button>') +
+        (p.isBase ? '' : '<button type="button" class="btn ghost small danger" data-sch-profile-delete="' + esc(p.id) + '">Удалить</button>') + '</div></div>';
+    }).join("");
+    var pinBox = "";
+    if (m.targetId) {
+      pinBox = '<div class="sch-pin-box"><label>PIN для профиля «' + esc(profileName(m.targetId)) + '»' +
+        '<input id="schProfilePin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>' +
+        '<button type="button" class="btn primary small" data-sch-pin-submit="1">Войти</button></div>';
+    }
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Локальные профили</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      (m.error ? '<div class="sch-error">' + esc(m.error) + '</div>' : '') +
+      '<div class="sch-profile-list">' + list + '</div>' +
+      pinBox +
+      '<div class="sch-create-box"><h4>Новый профиль</h4>' +
+      '<div class="sch-form-row"><label>Название<input id="schProfileName" type="text" maxlength="40" placeholder="Например: основной график"></label>' +
+      '<label>PIN (4–8 цифр)<input id="schProfilePinNew" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label></div>' +
+      '<button type="button" class="btn ghost small" data-sch-profile-create="1">Создать профиль</button></div>' +
+      '<p class="sch-hint">PIN защищает только интерфейс профиля и не является криптографическим шифрованием базы данных. Базовый профиль «Основной» открывается сразу без регистрации и PIN.</p>' +
+      '</div></div></div>';
+  }
+  function renderBackupsModal() {
+    var list = pd.backups.map(function (b) {
+      return '<div class="sch-backup-row"><div><b>' + esc(fmtStamp(b.ts)) + '</b><small>' + esc(b.reason || "Резервная копия") + '</small></div>' +
+        '<button type="button" class="btn ghost small" data-sch-backup-restore="' + esc(b.id) + '">Восстановить</button></div>';
+    }).join("");
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Резервные копии</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      (list || '<div class="sch-empty-inline">Резервных копий пока нет.</div>') +
+      '<p class="sch-hint">Копии создаются автоматически перед импортом, обменом сменами и другими массовыми изменениями. Хранятся последние ' + MAX_BACKUPS + '.</p>' +
+      '</div></div></div>';
+  }
+  function renderModal() {
+    var m = ui.modal;
+    if (!m) return "";
+    if (m.type === "edit") return renderEditModal();
+    if (m.type === "swap") return renderSwapModal();
+    if (m.type === "norm") return renderNormModal();
+    if (m.type === "profiles") return renderProfilesModal();
+    if (m.type === "backups") return renderBackupsModal();
+    return "";
+  }
+
+  /* ---------------------------------------------------- корень и события */
+  function renderRoot() {
+    var pid = ui.profileId;
+    var und = (ui.undo[pid] || []).length;
+    var red = (ui.redo[pid] || []).length;
+    var content = ui.sub === "journal" ? renderJournalTab() : (ui.sub === "stats" ? renderStatsTab() : renderCalendarTab());
+    return '<div class="sch-head">' +
+      '<div class="sch-head-title"><h1>График</h1><p>Календарь, журнал изменений и статистика · локальная база IndexedDB</p></div>' +
+      '<div class="sch-head-actions">' +
+        '<button type="button" class="btn ghost small" data-sch-profile="1">Профиль: ' + esc(profileName(ui.profileId)) + '</button>' +
+        '<button type="button" class="btn ghost small" data-sch-undo="1"' + (und ? '' : ' disabled') + '>↶ Отменить</button>' +
+        '<button type="button" class="btn ghost small" data-sch-redo="1"' + (red ? '' : ' disabled') + '>↷ Повторить</button>' +
+      '</div></div>' +
+      renderNearest() +
+      '<div class="seg sch-subtabs">' +
+        '<button type="button" data-sch-subtab="calendar" class="' + (ui.sub === "calendar" ? "active" : "") + '">Календарь</button>' +
+        '<button type="button" data-sch-subtab="journal" class="' + (ui.sub === "journal" ? "active" : "") + '">Журнал</button>' +
+        '<button type="button" data-sch-subtab="stats" class="' + (ui.sub === "stats" ? "active" : "") + '">Статистика</button>' +
+      '</div>' +
+      '<div class="sch-content">' + content + '</div>' +
+      (ui.status ? '<div class="sch-statusline">' + esc(ui.status) + '</div>' : '') +
+      '<input type="file" id="schImportFile" data-sch-import-file="1" accept=".json,application/json" style="display:none">' +
+      '<input type="file" id="schOcrFile" data-sch-ocr-file="1" accept="image/*" capture="environment" style="display:none">' +
+      renderModal();
+  }
+
+  function renderInto() {
+    var root = document.getElementById("scheduleRoot");
+    if (!root) return;
+    root.innerHTML = renderRoot();
+  }
+
+  function closestAttr(target, attr) {
+    return target && target.closest ? target.closest("[" + attr + "]") : null;
+  }
+
+  function dispatchClick(ev) {
+    var t = ev.target;
+    if (!t) return;
+    if (t.getAttribute && t.getAttribute("data-sch-backdrop") === "1") {
+      ui.modal = null;
+      renderInto();
+      return;
+    }
+    var el;
+    if ((el = closestAttr(t, "data-sch-modal-close"))) { ui.modal = null; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-subtab"))) { ui.sub = el.getAttribute("data-sch-subtab"); saveUISettings(); renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-month-nav"))) {
+      var nav = el.getAttribute("data-sch-month-nav");
+      if (nav === "today") { ui.month = currentMonthKey(); ui.selectedDate = todayKey(); }
+      else {
+        ui.month = addMonths(ui.month, parseInt(nav, 10) || 0);
+        if (ui.selectedDate && monthKeyOf(ui.selectedDate) !== ui.month) ui.selectedDate = null;
+      }
+      saveUISettings(); renderInto(); return;
+    }
+    if ((el = closestAttr(t, "data-sch-viewmode"))) { ui.viewMode = el.getAttribute("data-sch-viewmode"); saveUISettings(); renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-day"))) { ui.selectedDate = el.getAttribute("data-sch-day"); saveUISettings(); renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-add"))) { ui.modal = { type: "edit", date: el.getAttribute("data-sch-add"), isNew: true }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-edit"))) { ui.modal = { type: "edit", date: el.getAttribute("data-sch-edit"), isNew: false }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-norm-edit"))) { ui.modal = { type: "norm", month: ui.month }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-swap"))) { ui.modal = { type: "swap", date: el.getAttribute("data-sch-swap") }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-confirm"))) { confirmShift(el.getAttribute("data-sch-confirm")); return; }
+    if ((el = closestAttr(t, "data-sch-copy"))) { copyShift(el.getAttribute("data-sch-copy")); return; }
+    if ((el = closestAttr(t, "data-sch-delete"))) { deleteShift(el.getAttribute("data-sch-delete")); return; }
+    if ((el = closestAttr(t, "data-sch-ics"))) { exportICS(el.getAttribute("data-sch-ics")); return; }
+    if ((el = closestAttr(t, "data-sch-export"))) { exportJSON(); return; }
+    if ((el = closestAttr(t, "data-sch-import"))) { var inp = document.getElementById("schImportFile"); if (inp) inp.click(); return; }
+    if ((el = closestAttr(t, "data-sch-ocr"))) { var oinp = document.getElementById("schOcrFile"); if (oinp) oinp.click(); return; }
+    if ((el = closestAttr(t, "data-sch-backups"))) { ui.modal = { type: "backups" }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-restore-trash"))) { restoreTrash(el.getAttribute("data-sch-restore-trash") + "-01"); return; }
+    if ((el = closestAttr(t, "data-sch-backup-restore"))) { restoreBackup(el.getAttribute("data-sch-backup-restore")); return; }
+    if ((el = closestAttr(t, "data-sch-undo"))) { undoAction(); return; }
+    if ((el = closestAttr(t, "data-sch-redo"))) { redoAction(); return; }
+    if ((el = closestAttr(t, "data-sch-profile"))) { ui.modal = { type: "profiles", targetId: null, error: "" }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-profile-switch"))) { profileSwitchClick(el.getAttribute("data-sch-profile-switch")); return; }
+    if ((el = closestAttr(t, "data-sch-profile-delete"))) { deleteProfile(el.getAttribute("data-sch-profile-delete")); return; }
+    if ((el = closestAttr(t, "data-sch-pin-submit"))) { submitProfilePin(); return; }
+    if ((el = closestAttr(t, "data-sch-profile-create"))) { createProfile(); return; }
+    if ((el = closestAttr(t, "data-sch-edit-save"))) { modalSaveEdit(); return; }
+    if ((el = closestAttr(t, "data-sch-swap-save"))) { modalSaveSwap(); return; }
+    if ((el = closestAttr(t, "data-sch-norm-save"))) { modalSaveNorm(); return; }
+    if ((el = closestAttr(t, "data-sch-norm-auto"))) { if (ui.modal && ui.modal.month) resetNormAuto(ui.modal.month); return; }
+  }
+
+  function dispatchChange(ev) {
+    var t = ev.target;
+    if (!t) return;
+    if (t.getAttribute && t.getAttribute("data-sch-preholiday") != null) {
+      ui.preHoliday = !!t.checked;
+      saveUISettings();
+      renderInto();
+      return;
+    }
+    if (t.getAttribute && t.getAttribute("data-sch-import-file") != null) {
+      var file = t.files && t.files[0];
+      t.value = "";
+      if (file) handleImportFile(file);
+      return;
+    }
+    if (t.getAttribute && t.getAttribute("data-sch-ocr-file") != null) {
+      var imgFile = t.files && t.files[0];
+      t.value = "";
+      if (imgFile && window.MetroModules && window.MetroModules.ocrImport && window.MetroModules.ocrImport.start) {
+        window.MetroModules.ocrImport.start(imgFile, getOcrApi());
+      }
+    }
+  }
+
+  function renderShell() {
+    return '<div class="view-inner schedule-view" id="scheduleRoot"><div class="loading-line"><span class="spinner small"></span>Загрузка графика…</div></div>';
+  }
+
+  function init(tab) {
+    var root = document.getElementById("scheduleRoot");
+    if (!root) return;
+    loadUISettings();
+    root.onclick = dispatchClick;
+    root.onchange = dispatchChange;
+    ensureInit().then(function () {
+      if (!document.body.contains(root)) return;
+      renderInto();
+    });
+  }
+
+  function getOcrApi() {
+    return {
+      profileId: function () { return ui.profileId; },
+      currentMonth: function () { return ui.month; },
+      getMonths: function () { return clone(pd.months); },
+      applyImportedMonths: applyImportedMonths,
+      normalizeShift: normalizeShift,
+      refresh: function () { renderInto(); },
+      notify: notify
+    };
+  }
+
+  window.MetroModules.schedule = {
+    render: function () { return renderShell(); },
+    init: init,
+    __test: {
+      journalTypes: JOURNAL_TYPES,
+      shiftInterval: shiftInterval,
+      nightMinutes: nightMinutes,
+      calcNormMinutes: calcNormMinutes,
+      computeRestMap: computeRestMap,
+      normalizeShift: normalizeShift,
+      snapShift: snapShift,
+      swapShiftsPure: swapShiftsPure,
+      restoreTrashFromDoc: restoreTrashFromDoc,
+      validateImport: validateImport,
+      makeJournal: makeJournal,
+      calcMonthSummary: calcMonthSummary,
+      calcMonthSummaryFor: function (month, months, pre) {
+        var oldMonths = pd.months, oldPre = ui.preHoliday;
+        pd.months = months || {};
+        ui.preHoliday = (pre !== false);
+        try { return calcMonthSummary(month); }
+        finally { pd.months = oldMonths; ui.preHoliday = oldPre; }
+      },
+      keyOf: keyOf,
+      monthKeyOf: monthKeyOf,
+      daysInMonth: daysInMonth,
+      addMonths: addMonths
+    }
+  };
+
+})();
