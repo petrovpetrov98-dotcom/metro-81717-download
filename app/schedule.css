@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 — «График» (schedule.css)
+   Метро 81-717 — «График» (schedule.css) v2.0.31
    Тёмно-синяя палитра #0b1120 / #111827, бирюзовые акценты #10b981 / #14b8a6
    ============================================================ */
 .schedule-view {
@@ -301,3 +301,37 @@
   .ocr-fields { grid-template-columns: 1fr; }
   .ocr-overlay { padding: 8px; }
 }
+
+/* Переключатель типа дня на экране сверки OCR */
+.ocr-kind-seg { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
+.ocr-kind-seg button { flex: 1 1 0; min-width: 0; min-height: 34px; padding: 5px 6px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; background: #0b1120; color: #94a3b8; font-size: 12px; font-weight: 600; }
+.ocr-kind-seg button.active { background: rgba(20,184,166,0.2); border-color: #14b8a6; color: #5eead4; }
+.ocr-rec.ocr-kind-nonshift .ocr-shift-field { display: none; }
+
+/* Поля ввода в карточках графика и окне сверки OCR:
+   не вылезают за правый край карточки на iPhone Safari */
+.schedule-view input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.schedule-view select,
+.schedule-view textarea,
+.sch-modal input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.sch-modal select,
+.sch-modal textarea,
+.ocr-overlay input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.ocr-overlay select,
+.ocr-overlay textarea,
+.ocr-fields input,
+.ocr-fields select {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+  -webkit-appearance: none; appearance: none;
+}
+.schedule-view input[type="time"],
+.sch-modal input[type="time"],
+.ocr-overlay input[type="time"] {
+  -webkit-appearance: none; appearance: none; display: block;
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+}
+.ocr-fields, .sch-form-row, .ocr-fields label, .sch-form label { min-width: 0; max-width: 100%; }
+.ocr-fields > label { overflow: hidden; }
+.ocr-fields input, .ocr-fields select { display: block; overflow: hidden; text-overflow: ellipsis; }
+.ocr-rec { max-width: 100%; overflow: hidden; }
+.sch-card, .ocr-card-info { max-width: 100%; overflow-wrap: anywhere; }

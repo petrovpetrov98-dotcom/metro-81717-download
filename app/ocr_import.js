@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.30)
+   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.31)
    Android APK: нативный Google ML Kit Text Recognition (локально, офлайн).
    Браузер / iPhone: локальный Tesseract.js из www/ocr/ (без CDN).
    Плюс ручной импорт текста из буфера обмена.
@@ -101,6 +101,31 @@
     return p[2] + "." + p[1] + "." + p[0] + " · " + wd;
   }
   function isTrue(v) { return v === true; }
+  // Одиночная «В» (кириллица) или «B» (латиница) — статус «Выходной», а не маршрут.
+  function isOffLetter(v) {
+    var t = String(v == null ? "" : v).trim();
+    return t === "В" || t === "в" || t === "B" || t === "b";
+  }
+  function recordKind(r) {
+    if (!r) return "shift";
+    var k = r.kind || "shift";
+    if (k === "shift" && isOffLetter(r.route)) return "off";
+    return k;
+  }
+  // Для «Выходной», «Отпуск» и «Больничный» поля смены не нужны и очищаются.
+  function applyKindRules(r) {
+    if (!r) return;
+    var k = r.kind || "shift";
+    if (k === "shift" && isOffLetter(r.route)) k = "off";
+    r.kind = k;
+    if (k !== "shift") {
+      r.route = ""; r.reportTime = ""; r.handoverTime = "";
+      r.reportPlace = ""; r.handoverPlace = "";
+      if (!r.suspect) r.suspect = {};
+      r.suspect.route = false; r.suspect.reportTime = false; r.suspect.handoverTime = false;
+      r.suspect.reportPlace = false; r.suspect.handoverPlace = false;
+    }
+  }
   function anyError(errors) {
     if (!errors) return false;
     for (var i = 0; i < ALL_FIELDS.length; i++) if (isTrue(errors[ALL_FIELDS[i]])) return true;
@@ -345,7 +370,8 @@
       if (/выходн/i.test(line)) kindText = "off";
       else if (/отпуск/i.test(line) || /(^|\s)ОТ(?=\s|$)/.test(line)) kindText = "vacation";
       else if (/больничн/i.test(line) || /(^|\s)Б(?=\s|$)/.test(line)) kindText = "sick";
-      var isOffChar = /(^|\s)[ВB](?=\s|$|\.)/.test(line);
+      var offRouteMatch = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([ВB])(?=\s|$|[.,;])/.exec(line);
+      var isOffChar = /(^|\s)[ВB](?=\s|$|\.)/.test(line) || !!offRouteMatch;
 
       var fullDate = extractDate(line, "");
       if (fullDate && !validDateKey(fullDate.key)) fullDate = null;
@@ -371,7 +397,7 @@
       var kind = "shift";
       if (times.length >= 1) kind = "shift";
       else if (kindText) kind = kindText;
-      else if (isOffChar && !hasMalformedProbe) kind = "off";
+      else if (isOffChar && !hasMalformedProbe && (times.length === 0 || !!offRouteMatch)) kind = "off";
       // Строка с датой/днём и остальными полями, но без распознанного времени —
       // это черновик смены с ошибкой распознавания, его нельзя молча выбрасывать.
       else if (hasDataAnchor && (hasRouteProbe || hasMalformedProbe || placesProbe.length > 0)) kind = "shift";
@@ -417,7 +443,8 @@
         var explicitRoute = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([A-Za-zА-Яа-яЁё0-9\-]{1,10})/i.exec(line);
         if (explicitRoute) {
           var exTok = explicitRoute[1].replace(/[.,;:]+$/, "");
-          if (looksLikeRoute(exTok)) route = exTok;
+          if (isOffLetter(exTok)) { /* одиночная В/B — статус выходного, не маршрут */ }
+          else if (looksLikeRoute(exTok)) route = exTok;
           else routeAmbiguous = true;
         } else {
           // Маршрут ищем только до первого времени: токены после времён относятся
@@ -474,6 +501,7 @@
       // Искажённый токен (15,32 / 2000д / 01304 / 550) занимает свою позицию
       // и оставляет поле пустым с ошибкой, а не сдвигает следующее время и
       // не превращается в догадку. Всё, что не распознано, остаётся пустым.
+      if (kind === "shift" && isOffLetter(route)) kind = "off";
       var errors = { date: false, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
       if (dateError || !dateKey) errors.date = true;
       var slotVal = ["", ""], slotRaw = ["", ""], slotErr = [false, false];
@@ -575,6 +603,7 @@
   function validateRecord(r) {
     var errs = { date: false, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
     if (r) {
+      applyKindRules(r);
       var kind = r.kind || "shift";
       if (!validDateKey(r.date)) errs.date = true;
       if (kind === "shift") {
@@ -596,11 +625,23 @@
   function revalidateField(r, field) {
     if (!r) return false;
     if (!r.errors) r.errors = {};
+    if (field === "route") {
+      r.route = String(r.route || "").trim();
+      if (isOffLetter(r.route)) {
+        // Ввели «В»/«B» в маршрут — это выходной: требования к явке и сдаче снимаются
+        r.kind = "off";
+        applyKindRules(r);
+        for (var i = 0; i < ALL_FIELDS.length; i++) r.errors[ALL_FIELDS[i]] = false;
+        if (!validDateKey(r.date)) r.errors.date = true;
+        if (r.suspect) for (var j = 0; j < ALL_FIELDS.length; j++) if (ALL_FIELDS[j] !== "date") r.suspect[ALL_FIELDS[j]] = false;
+        return !r.errors.date;
+      }
+    }
+    applyKindRules(r);
     var kind = r.kind || "shift";
     var ok = true;
     if (field === "date") ok = validDateKey(r.date);
     else if (field === "route") {
-      r.route = String(r.route || "").trim();
       ok = kind !== "shift" || looksLikeRoute(r.route);
     } else if (field === "reportTime" || field === "handoverTime") {
       ok = kind !== "shift" || !!normTime(r[field]);
@@ -1004,6 +1045,133 @@
       img.src = previewData;
     });
   }
+  /* ------------------------------------------- построчная нарезка таблицы */
+  // Очистка сплошных вертикальных линий сетки: столбцы, где тёмные точки
+  // занимают больше 85% высоты полосы, заменяются белым.
+  function cleanVerticalGridLines(gray, w, h, opts) {
+    if (!gray || !w || !h) return { gray: gray, cols: [] };
+    var thr = (opts && opts.threshold) || 128;
+    var frac = (opts && opts.minFrac) || 0.85;
+    var out = new Uint8Array(gray.length);
+    out.set(gray);
+    var cols = [];
+    for (var x = 0; x < w; x++) {
+      var dark = 0;
+      for (var y = 0; y < h; y++) if (gray[y * w + x] < thr) dark++;
+      if (dark / h > frac) cols.push(x);
+    }
+    var mark = {};
+    cols.forEach(function (x) { mark[x] = true; if (x > 0) mark[x - 1] = true; if (x < w - 1) mark[x + 1] = true; });
+    Object.keys(mark).forEach(function (xs) {
+      var x = +xs;
+      for (var y = 0; y < h; y++) out[y * w + x] = 255;
+    });
+    return { gray: out, cols: cols };
+  }
+  // Горизонтальные строки таблицы: сплошные тёмные линии сетки и белые
+  // межстрочные зазоры делят лист на полосы с текстом.
+  function findTableRows(gray, w, h, opts) {
+    if (!gray || !w || !h) return [];
+    var darkThr = (opts && opts.darkThreshold) || 150;
+    var lineFrac = (opts && opts.lineFrac) || 0.6;
+    var gapFrac = (opts && opts.gapFrac) || 0.008;
+    var minH = Math.max(5, Math.round(h * 0.008));
+    var bands = [], inBand = false, start = 0, lastContent = 0;
+    for (var y = 0; y < h; y++) {
+      var dark = 0;
+      for (var x = 0; x < w; x++) if (gray[y * w + x] < darkThr) dark++;
+      var f = dark / w;
+      if (f > lineFrac) {
+        if (inBand) { bands.push({ y0: start, y1: lastContent + 1 }); inBand = false; }
+        continue;
+      }
+      if (f >= gapFrac) {
+        if (!inBand) { inBand = true; start = y; }
+        lastContent = y;
+      } else if (inBand && (y - lastContent) > 2) {
+        bands.push({ y0: start, y1: lastContent + 1 }); inBand = false;
+      }
+    }
+    if (inBand) bands.push({ y0: start, y1: lastContent + 1 });
+    bands = bands.filter(function (b) { return b.y1 - b.y0 >= minH; });
+    if (bands.length < 2) return [];
+    return bands;
+  }
+  // Каждая строка — отдельная полоса: отступы сверху/снизу, масштаб до высоты
+  // текста ~48–60 px (по умолчанию 54 px), вертикальные линии уже белые.
+  function buildRowStrips(gray, w, h, opts) {
+    if (!gray || !w || !h) return [];
+    var cleaned = cleanVerticalGridLines(gray, w, h).gray;
+    var rows = findTableRows(cleaned, w, h);
+    if (!rows.length) return [];
+    var targetText = (opts && opts.targetTextHeight) || 54;
+    return rows.map(function (b) {
+      var bh = Math.max(1, b.y1 - b.y0);
+      var pad = Math.max(4, Math.round(bh * 0.18));
+      var sy0 = Math.max(0, b.y0 - pad), sy1 = Math.min(h, b.y1 + pad);
+      var scale = Math.max(0.5, Math.min(4, targetText / bh));
+      var sw = Math.max(1, Math.round(w * scale));
+      var sh = Math.max(1, Math.round((sy1 - sy0) * scale));
+      var buf = new Uint8Array(sw * sh);
+      for (var y = 0; y < sh; y++) {
+        var srcY = Math.min(sy1 - 1, sy0 + Math.floor(y / scale));
+        for (var x = 0; x < sw; x++) {
+          var srcX = Math.min(w - 1, Math.floor(x / scale));
+          buf[y * sw + x] = cleaned[srcY * w + srcX];
+        }
+      }
+      return { y0: b.y0, y1: b.y1, srcY0: sy0, srcY1: sy1, width: sw, height: sh, scale: scale, gray: buf };
+    });
+  }
+  // В браузере/на iPhone: готовим мини-Canvas по одной строке таблицы.
+  function buildRowStripsFromData(previewData) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w0 = img.naturalWidth || 1, h0 = img.naturalHeight || 1;
+          var scale = 1;
+          if (w0 < 1600) scale = Math.min(2, 1800 / w0);
+          var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+          var c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          var ctx = c.getContext("2d");
+          ctx.imageSmoothingEnabled = true;
+          if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, w, h);
+          var d = ctx.getImageData(0, 0, w, h).data;
+          c.width = 0; c.height = 0;
+          var gray = new Uint8Array(w * h);
+          for (var i = 0, p = 0; i < d.length; i += 4, p++) {
+            gray[p] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+          }
+          var strips = buildRowStrips(gray, w, h);
+          var out = [];
+          strips.forEach(function (st) {
+            var sc = document.createElement("canvas");
+            sc.width = st.width; sc.height = st.height;
+            var sctx = sc.getContext("2d");
+            var imgData = sctx.createImageData(st.width, st.height);
+            var od = imgData.data;
+            for (var k = 0, j = 0; k < st.gray.length; k++, j += 4) {
+              var v = st.gray[k];
+              od[j] = v; od[j + 1] = v; od[j + 2] = v; od[j + 3] = 255;
+            }
+            sctx.putImageData(imgData, 0, 0);
+            out.push({ canvas: sc, y0: st.y0, y1: st.y1, scale: st.scale, width: st.width, height: st.height });
+          });
+          resolve(out);
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { reject(new Error("Не удалось обработать фото")); };
+      img.src = previewData;
+    });
+  }
+  function releaseStrips(strips) {
+    (strips || []).forEach(function (st) {
+      if (st && st.canvas) { try { st.canvas.width = 0; st.canvas.height = 0; } catch (e) { } }
+    });
+  }
   function blobToDataURL(blob) {
     return new Promise(function (resolve, reject) {
       try {
@@ -1167,12 +1335,67 @@
         });
       }
       state.ocrUrl = URL.createObjectURL(blob);
-      state.progress = "Распознавание текста (локальный Tesseract)…"; state.progressPct = 20; updateProgressDom();
-      return getWorker().then(function (w) {
-        if (runId !== state.runId) return null;
+      state.progress = "Построчное распознавание (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
+      return buildRowStripsFromData(state.previewData).then(function (strips) {
+        if (runId !== state.runId) { releaseStrips(strips); return null; }
         bumpWatchdog();
-        return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false }).then(function (res) {
-          return { engine: "tesseract", res: (res && res.data) || {} };
+        return getWorker().then(function (w) {
+          if (runId !== state.runId) { releaseStrips(strips); return null; }
+          bumpWatchdog();
+          if (!strips.length) {
+            // Таблица не найдена — читаем лист целиком, как раньше
+            var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
+            return Promise.resolve(setPage).then(function () {
+              return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
+            }).then(function (res) {
+              return { engine: "tesseract", res: (res && res.data) || {} };
+            });
+          }
+          // PSM 7: одиночная строка текста; полосы распознаём строго по одной
+          var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
+          return Promise.resolve(setP).then(function () {
+            var lines = [], words = [], idx = 0;
+            function nextStrip() {
+              if (idx >= strips.length) {
+                releaseStrips(strips);
+                return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
+              }
+              if (runId !== state.runId) { releaseStrips(strips); return Promise.resolve(null); }
+              var st = strips[idx];
+              var runIdx = idx;
+              idx++;
+              state.progress = "Распознавание строки " + idx + " из " + strips.length + "…";
+              state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
+              updateProgressDom();
+              bumpWatchdog();
+              return new Promise(function (resolve) {
+                st.canvas.toBlob(function (b) { resolve(b ? URL.createObjectURL(b) : ""); }, "image/png");
+              }).then(function (url) {
+                if (!url) return { data: { text: "", words: [] } };
+                return w.recognize(url, {}, { text: true, blocks: false, hocr: false, tsv: false }).then(function (res) {
+                  try { URL.revokeObjectURL(url); } catch (e) { }
+                  return res;
+                }, function (err) {
+                  try { URL.revokeObjectURL(url); } catch (e) { }
+                  throw err;
+                });
+              }).then(function (res) {
+                // Освобождаем мини-Canvas сразу после строки
+                try { st.canvas.width = 0; st.canvas.height = 0; } catch (e) { }
+                strips[runIdx] = null;
+                var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
+                if (t) lines.push(t);
+                if (res && res.data && res.data.words) {
+                  (res.data.words || []).forEach(function (wd) {
+                    if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
+                  });
+                }
+                bumpWatchdog();
+                return nextStrip();
+              });
+            }
+            return nextStrip();
+          });
         });
       });
     }).then(function (out) {
@@ -1479,6 +1702,7 @@
       '</div>';
   }
   function fieldClass(r, field) {
+    if ((r.kind || "shift") !== "shift" && field !== "date") return "";
     if (r.errors && r.errors[field]) return " ocr-invalid";
     if (r.suspect && r.suspect[field]) return " ocr-suspect";
     return "";
@@ -1500,16 +1724,24 @@
     var disabledAttr = (r.confirmed || hasErr) ? ' disabled' : '';
     var btnTitle = hasErr ? ' title="Исправьте поля, отмеченные красным"' : '';
     var btnText = r.confirmed ? '✓ Подтверждена' : '✓ Сверил(а) и подтвердить';
-    return '<div class="ocr-rec' + ((r.confirmed && !hasErr) ? " confirmed" : "") + (hasErr ? " has-error" : "") + '" data-ocr-card="' + esc(r.id) + '">' +
-      '<div class="ocr-rec-head"><b>Смена ' + (idx + 1) + ' · ' + esc(kindLabel(r.kind)) + '</b>' + badge + '</div>' +
+    var kk = r.kind || "shift";
+    var kindClass = kk === "shift" ? "" : " ocr-kind-nonshift";
+    var seg = '<div class="ocr-kind-seg" role="group" aria-label="Тип дня">' +
+      '<button type="button" class="' + (kk === "shift" ? "active" : "") + '" data-ocr-kind="shift" data-id="' + esc(r.id) + '">Смена</button>' +
+      '<button type="button" class="' + (kk === "off" ? "active" : "") + '" data-ocr-kind="off" data-id="' + esc(r.id) + '">Выходной В</button>' +
+      '<button type="button" class="' + (kk === "vacation" ? "active" : "") + '" data-ocr-kind="vacation" data-id="' + esc(r.id) + '">Отпуск ОТ</button>' +
+      '</div>';
+    return '<div class="ocr-rec' + ((r.confirmed && !hasErr) ? " confirmed" : "") + (hasErr ? " has-error" : "") + kindClass + '" data-ocr-card="' + esc(r.id) + '">' +
+      '<div class="ocr-rec-head"><b>Строка ' + (idx + 1) + ' · ' + esc(kindLabel(kk)) + '</b>' + badge + '</div>' +
+      seg +
       '<div class="ocr-rec-raw"><span>Сырой текст строки:</span> <code>' + esc(r.raw || "—") + '</code></div>' +
       '<div class="ocr-fields">' +
         '<label data-ocr-label="date" class="' + fieldClass(r, "date").trim() + '">Дата<input type="date" data-ocr-field="date" data-id="' + esc(r.id) + '" value="' + esc(r.date || "") + '"></label>' +
-        '<label data-ocr-label="route" class="' + fieldClass(r, "route").trim() + '">Маршрут<input type="text" data-ocr-field="route" data-id="' + esc(r.id) + '" maxlength="40" value="' + esc(r.route || "") + '"></label>' +
-        '<label data-ocr-label="reportTime" class="ocr-clear' + fieldClass(r, "reportTime") + '">Явка<input type="time" data-ocr-field="reportTime" data-id="' + esc(r.id) + '" value="' + esc(r.reportTime || "") + '"></label>' +
-        '<label data-ocr-label="handoverTime" class="ocr-clear' + fieldClass(r, "handoverTime") + '">Сдача<input type="time" data-ocr-field="handoverTime" data-id="' + esc(r.id) + '" value="' + esc(r.handoverTime || "") + '"></label>' +
-        '<label data-ocr-label="reportPlace" class="ocr-clear' + fieldClass(r, "reportPlace") + '">Место явки' + placesSelect("reportPlace", r) + '</label>' +
-        '<label data-ocr-label="handoverPlace" class="ocr-clear' + fieldClass(r, "handoverPlace") + '">Место сдачи' + placesSelect("handoverPlace", r) + '</label>' +
+        '<label data-ocr-label="route" class="ocr-shift-field ' + fieldClass(r, "route").trim() + '">Маршрут<input type="text" data-ocr-field="route" data-id="' + esc(r.id) + '" maxlength="40" value="' + esc(r.route || "") + '"></label>' +
+        '<label data-ocr-label="reportTime" class="ocr-shift-field ocr-clear' + fieldClass(r, "reportTime") + '">Явка<input type="time" data-ocr-field="reportTime" data-id="' + esc(r.id) + '" value="' + esc(r.reportTime || "") + '"></label>' +
+        '<label data-ocr-label="handoverTime" class="ocr-shift-field ocr-clear' + fieldClass(r, "handoverTime") + '">Сдача<input type="time" data-ocr-field="handoverTime" data-id="' + esc(r.id) + '" value="' + esc(r.handoverTime || "") + '"></label>' +
+        '<label data-ocr-label="reportPlace" class="ocr-shift-field ocr-clear' + fieldClass(r, "reportPlace") + '">Место явки' + placesSelect("reportPlace", r) + '</label>' +
+        '<label data-ocr-label="handoverPlace" class="ocr-shift-field ocr-clear' + fieldClass(r, "handoverPlace") + '">Место сдачи' + placesSelect("handoverPlace", r) + '</label>' +
       '</div>' +
       '<div class="ocr-rec-foot">' +
         (hasErr ? '<span class="ocr-rec-block">Сначала исправьте выделенные красным поля</span>' : '') +
@@ -1741,11 +1973,24 @@
       });
       return;
     }
+    if ((b = t.closest("[data-ocr-kind]"))) {
+      var kid = b.getAttribute("data-id");
+      var newKind = b.getAttribute("data-ocr-kind");
+      var rk = readRecordFromDom(kid);
+      if (!rk) return;
+      rk.kind = newKind === "off" ? "off" : (newKind === "vacation" ? "vacation" : "shift");
+      if (rk.kind !== "shift") applyKindRules(rk);
+      rk.confirmed = false;
+      validateRecord(rk);
+      state.error = "";
+      render();
+      return;
+    }
     if ((b = t.closest("[data-ocr-confirm]"))) {
       var id = b.getAttribute("data-ocr-confirm");
       var r = readRecordFromDom(id);
       if (!r) return;
-      if ((r.kind || "shift") === "shift") {
+      if (recordKind(r) === "shift") {
         r.route = String(r.route || "").trim();
         r.reportTime = normTime(r.reportTime);
         r.handoverTime = normTime(r.handoverTime);
@@ -1769,7 +2014,7 @@
       var records = state.records.map(function (r) { return readRecordFromDom(r.id) || r; });
       var bad = [];
       state.records = records.map(function (r) {
-        if ((r.kind || "shift") === "shift") {
+        if (recordKind(r) === "shift") {
           r.route = String(r.route || "").trim();
           r.reportTime = normTime(r.reportTime);
           r.handoverTime = normTime(r.handoverTime);
@@ -1838,12 +2083,19 @@
     var id = t.getAttribute("data-id");
     var r = findRecord(id);
     if (!r) return;
+    var wasKind = r.kind || "shift";
     r[field] = t.value;
     revalidateField(r, field);
+    if ((r.kind || "shift") !== wasKind) {
+      // Маршрут «В»/«B» превратил строку в выходной — перерисовываем карточку
+      r.confirmed = false;
+      render();
+      return;
+    }
     var label = t.closest ? t.closest("label") : null;
     if (label) {
       var base = (field === "date" || field === "route") ? "" : "ocr-clear";
-      label.className = (base + fieldClass(r, field)).trim();
+      label.className = (base + fieldClass(r, field)).trim() + (field === "route" ? " ocr-shift-field" : "");
     }
     if (r.confirmed) {
       r.confirmed = false;
@@ -1864,6 +2116,12 @@
     validateRecord: validateRecord,
     revalidateField: revalidateField,
     recordHasErrors: recordHasErrors,
+    isOffLetter: isOffLetter,
+    recordKind: recordKind,
+    applyKindRules: applyKindRules,
+    cleanVerticalGridLines: cleanVerticalGridLines,
+    findTableRows: findTableRows,
+    buildRowStrips: buildRowStrips,
     looksLikeRoute: looksLikeRoute,
     isMalformedToken: isMalformedToken,
     preprocessLines: preprocessLines,
