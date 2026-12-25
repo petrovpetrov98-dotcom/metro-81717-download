@@ -335,6 +335,10 @@
       handoverTime: shift.handoverTime || "",
       reportPlace: shift.reportPlace || "",
       handoverPlace: shift.handoverPlace || "",
+      start2: shift.start2 || "",
+      startPlace2: shift.startPlace2 || "",
+      end2: shift.end2 || "",
+      endPlace2: shift.endPlace2 || "",
       durationMin: Number(shift.durationMin) || 0,
       confirmed: !!shift.confirmed,
       source: shift.source || "manual"
@@ -509,12 +513,20 @@
       handoverTime: normHM(raw.handoverTime),
       reportPlace: normalizePlace(raw.reportPlace),
       handoverPlace: normalizePlace(raw.handoverPlace),
+      start2: normHM(raw.start2),
+      startPlace2: normalizePlace(raw.startPlace2),
+      end2: normHM(raw.end2),
+      endPlace2: normalizePlace(raw.endPlace2),
       durationMin: 0,
       confirmed: !!raw.confirmed,
       source: ["extract", "manual", "swap", "correction", "import"].indexOf(raw.source) >= 0 ? raw.source : "manual",
       imported: !!raw.imported,
       updatedAt: Number(raw.updatedAt) || Date.now()
     };
+    if (kind !== "shift" || !sh.start2 || !sh.end2) {
+      sh.start2 = ""; sh.end2 = "";
+      sh.startPlace2 = ""; sh.endPlace2 = "";
+    }
     if (kind !== "shift") {
       sh.reportTime = ""; sh.handoverTime = "";
       sh.reportPlace = ""; sh.handoverPlace = "";
@@ -532,15 +544,36 @@
   function getDoc(month) {
     return pd.months[month] ? clone(pd.months[month]) : freshMonth(month);
   }
-  function shiftInterval(shift) {
-    if (!shift || shift.kind !== "shift") return null;
+  function shiftIntervals(shift) {
+    if (!shift || shift.kind !== "shift") return [];
+    var base = dayStartAbs(shift.date);
+    var out = [];
     var st = parseHM(shift.reportTime);
     var en = parseHM(shift.handoverTime);
-    if (st == null || en == null) return null;
-    var start = dayStartAbs(shift.date) + st;
-    var dur = en - st;
-    if (dur <= 0) dur += 1440;
-    return { start: start, end: start + dur, dur: dur };
+    if (st != null && en != null) {
+      var dur = en - st;
+      if (dur <= 0) dur += 1440;
+      out.push({ start: base + st, end: base + st + dur, dur: dur });
+    }
+    // 2-я часть разрывной смены: начало может быть после полуночи
+    var st2 = parseHM(shift.start2);
+    var en2 = parseHM(shift.end2);
+    if (st2 != null && en2 != null) {
+      var start2 = base + st2;
+      if (out.length && start2 <= out[0].end) start2 += 1440;
+      var dur2 = en2 - st2;
+      if (dur2 <= 0) dur2 += 1440;
+      out.push({ start: start2, end: start2 + dur2, dur: dur2 });
+    }
+    out.sort(function (a, b) { return a.start - b.start; });
+    return out;
+  }
+  function shiftInterval(shift) {
+    var ivs = shiftIntervals(shift);
+    if (!ivs.length) return null;
+    var dur = 0;
+    ivs.forEach(function (iv) { dur += iv.dur; });
+    return { start: ivs[0].start, end: ivs[ivs.length - 1].end, dur: dur };
   }
   function nightMinutes(startAbs, endAbs) {
     if (endAbs <= startAbs) return 0;
@@ -632,11 +665,10 @@
       if (!sh) return;
       if (sh.kind === "shift") {
         shifts++;
-        var iv = shiftInterval(sh);
-        if (iv) {
+        shiftIntervals(sh).forEach(function (iv) {
           workedMin += iv.dur;
           nightMin += nightMinutes(iv.start, iv.end);
-        }
+        });
         if (restMap[dk] && restMap[dk].violation) {
           violations.push({ date: dk, deficit: restMap[dk].deficit, gapMin: restMap[dk].gapMin, nextDate: restMap[dk].nextDate });
         }
@@ -709,8 +741,16 @@
     var ht = qval("schEditHandoverTime");
     var rp = qval("schEditReportPlace");
     var hp = qval("schEditHandoverPlace");
+    var start2 = qval("schEditStart2");
+    var end2 = qval("schEditEnd2");
+    var startPlace2 = qval("schEditStartPlace2");
+    var endPlace2 = qval("schEditEndPlace2");
     if (kind === "shift" && (parseHM(rt) == null || parseHM(ht) == null)) {
       notify("Укажите время явки и сдачи в формате ЧЧ:ММ", true);
+      return;
+    }
+    if (kind === "shift" && (start2 || end2) && (parseHM(start2) == null || parseHM(end2) == null)) {
+      notify("Укажите начало и конец 2-й части смены в формате ЧЧ:ММ", true);
       return;
     }
     var month = monthKeyOf(date);
@@ -719,6 +759,7 @@
     var sh = normalizeShift({
       id: old ? old.id : null, date: date, kind: kind, route: route,
       reportTime: rt, handoverTime: ht, reportPlace: rp, handoverPlace: hp,
+      start2: start2, startPlace2: startPlace2, end2: end2, endPlace2: endPlace2,
       confirmed: false, source: old ? "correction" : "manual",
       imported: old ? !!old.imported : false, updatedAt: Date.now()
     }, date);
@@ -734,6 +775,8 @@
       if ((old.reportTime || "") !== (sh.reportTime || "") || (old.handoverTime || "") !== (sh.handoverTime || "")) changes.push("время");
       if ((old.reportPlace || "") !== (sh.reportPlace || "") || (old.handoverPlace || "") !== (sh.handoverPlace || "")) changes.push("место");
       if ((old.kind || "") !== (sh.kind || "")) changes.push("тип дня");
+      if ((old.start2 || "") !== (sh.start2 || "") || (old.end2 || "") !== (sh.end2 || "") ||
+          (old.startPlace2 || "") !== (sh.startPlace2 || "") || (old.endPlace2 || "") !== (sh.endPlace2 || "")) changes.push("2-я часть");
       if (changes.length) {
         var type = "edit_time", badge = "Правка времени", color = "amber";
         if (sh.imported && old.imported) { type = "import_edit"; badge = "Правка импорта"; }
@@ -1314,8 +1357,7 @@
     var sub = "";
     if (sh) {
       if (sh.kind === "shift") {
-        var iv = shiftInterval(sh);
-        var isNight = iv ? (nightMinutes(iv.start, iv.end) > 0) : false;
+        var isNight = shiftIntervals(sh).some(function (iv) { return nightMinutes(iv.start, iv.end) > 0; });
         var rest = restMap[dk];
         var viol = !!(rest && rest.violation);
         cls += " has-shift";
@@ -1408,6 +1450,7 @@
         '<div class="sch-row"><span class="sch-k">Маршрут</span><b>' + esc(sh.route || "Не указан") + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Явка</span><b>' + esc((sh.reportTime || "—") + (sh.reportPlace ? " · " + sh.reportPlace : "")) + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Сдача</span><b>' + esc((sh.handoverTime || "—") + (sh.handoverPlace ? " · " + sh.handoverPlace : "")) + '</b></div>' +
+        (sh.start2 && sh.end2 ? '<div class="sch-row"><span class="sch-k">2-я часть</span><b>' + esc(sh.start2 + (sh.startPlace2 ? " · " + sh.startPlace2 : "") + " — " + sh.end2 + (sh.endPlace2 ? " · " + sh.endPlace2 : "")) + '</b></div>' : '') +
         '<div class="sch-row"><span class="sch-k">Продолжительность</span><b>' + esc(fmtHM(dur) + " (" + fmtText(dur) + ")") + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Источник данных</span><span class="sch-source">' + esc(sourceLabel(sh.source)) + '</span></div>' +
         '</div>';
@@ -1451,9 +1494,8 @@
       '</div>' +
       renderSelectedCard(computeRestMap()) +
       '<div class="sch-foot-actions">' +
-        '<button type="button" class="btn ghost small" data-sch-export="1">Экспорт JSON</button>' +
-        '<label class="btn ghost small sch-file-btn">Импорт JSON<input type="file" data-sch-import-file="1" accept=".json,application/json"></label>' +
         '<label class="btn ghost small sch-file-btn">📷 Импорт фото<input type="file" data-sch-ocr-file="1" accept="image/*"></label>' +
+        '<button type="button" class="btn ghost small" data-sch-period="1">📅 Заполнить период</button>' +
         '<button type="button" class="btn ghost small" data-sch-backups="1">Резервные копии (' + pd.backups.length + ')</button>' +
         (trash ? '<button type="button" class="btn ghost small" data-sch-restore-trash="' + esc(ui.month) + '">↶ Восстановить удалённую (' + trash + ')</button>' : '') +
       '</div>';
@@ -1567,6 +1609,7 @@
     var sh = doc && doc.days ? doc.days[date] : null;
     if (!sh) sh = m.isNew ? { kind: "shift" } : { kind: "shift" };
     var kindVal = sh.kind || "shift";
+    var showSecond = !!(sh.start2 || sh.end2 || sh.startPlace2 || sh.endPlace2);
     return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
       '<div class="sch-modal-head"><h3>' + (doc && doc.days && doc.days[date] ? "Изменить запись" : "Новая запись") + ' · ' + esc(fmtDateFull(date)) + '</h3>' +
       '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
@@ -1580,10 +1623,93 @@
       '<label>Сдача<input id="schEditHandoverTime" type="time" value="' + esc(sh.handoverTime || "") + '"></label></div>' +
       '<div class="sch-form-row"><label>Место явки<select id="schEditReportPlace">' + optionsHtml(placesList(), sh.reportPlace || "") + '</select></label>' +
       '<label>Место сдачи<select id="schEditHandoverPlace">' + optionsHtml(placesList(), sh.handoverPlace || "") + '</select></label></div>' +
-      '<p class="sch-hint">Если время сдачи раньше времени явки, смена считается переходящей через 00:00. Отметки В/ОТ/Б не дают отработанных часов и уменьшают норму месяца.</p>' +
+      '<button type="button" class="btn ghost small" data-sch-second-toggle="1">' + (showSecond ? '− Скрыть 2-ю часть смены' : '+ 2-я часть смены (разрывная / Мко)') + '</button>' +
+      '<div id="schSecondBox" class="sch-second-box"' + (showSecond ? '' : ' style="display:none"') + '>' +
+        '<div class="sch-form-row"><label>2-я часть: начало<input id="schEditStart2" type="time" value="' + esc(sh.start2 || "") + '"></label>' +
+        '<label>2-я часть: конец<input id="schEditEnd2" type="time" value="' + esc(sh.end2 || "") + '"></label></div>' +
+        '<div class="sch-form-row"><label>Место начала 2-й части<select id="schEditStartPlace2">' + optionsHtml(placesList(), sh.startPlace2 || "") + '</select></label>' +
+        '<label>Место конца 2-й части<select id="schEditEndPlace2">' + optionsHtml(placesList(), sh.endPlace2 || "") + '</select></label></div>' +
+        '<button type="button" class="btn ghost small" data-sch-second-clear="1">Очистить 2-ю часть</button>' +
+        '<p class="sch-hint">Пример разрывной смены с ночным отстоем: 1-я часть 15:32–23:42, 2-я часть 04:29–08:15. Ночной перерыв между частями в рабочее время не входит. Отдых 12:00 считается только от конца 2-й части.</p>' +
+      '</div>' +
+      '<p class="sch-hint">Если время сдачи раньше времени явки, смена считается переходящей через 00:00. Отметки В/ОТ/Б не дают отработанных часов и уменьшают норму месяца только в рабочие дни.</p>' +
       '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
       '<button type="button" class="btn primary small" data-sch-edit-save="1">Сохранить</button></div>' +
       '</div></div></div>';
+  }
+  function renderPeriodModal() {
+    var m = ui.modal;
+    var from = m.from || (ui.month + "-01");
+    var to = m.to || from;
+    var kind = m.kind || "vacation";
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Заполнить период</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      (m.error ? '<div class="sch-error">' + esc(m.error) + '</div>' : '') +
+      '<div class="sch-form-row"><label>С<input id="schPeriodStart" type="date" value="' + esc(from) + '"></label>' +
+      '<label>По<input id="schPeriodEnd" type="date" value="' + esc(to) + '"></label></div>' +
+      '<label>Тип дня<select id="schPeriodKind">' + optionsHtml([
+        { value: "vacation", label: "Отпуск ОТ" }, { value: "sick", label: "Больничный Б" }, { value: "off", label: "Выходной В" }
+      ], kind) + '</select></label>' +
+      '<p class="sch-hint">Отметки будут проставлены на каждый день периода, включая выходные. Дни «ОТ» и «Б» уменьшают норму месяца только в рабочие дни (Пн–Пт, не праздник); за субботу, воскресенье и праздники норма не вычитается.</p>' +
+      '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
+      '<button type="button" class="btn primary small" data-sch-period-save="1">Заполнить</button></div>' +
+      '</div></div></div>';
+  }
+  function savePeriod() {
+    var m = ui.modal;
+    if (!m || m.type !== "period") return;
+    var from = qval("schPeriodStart") || "";
+    var to = qval("schPeriodEnd") || "";
+    var kind = qval("schPeriodKind") || "vacation";
+    function bad(msg) { m.error = msg; m.from = from; m.to = to; m.kind = kind; renderInto(); }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) { bad("Укажите даты начала и конца периода"); return; }
+    if (to < from) { bad("Дата «По» раньше даты «С»"); return; }
+    if (["vacation", "sick", "off"].indexOf(kind) < 0) kind = "vacation";
+    var dates = [];
+    var cur = from;
+    while (cur <= to && dates.length <= 366) { dates.push(cur); cur = addDaysKey(cur, 1); }
+    if (!dates.length || dates[dates.length - 1] !== to) { bad("Период слишком длинный (максимум 366 дней)"); return; }
+    var docs = {};
+    var now = Date.now();
+    dates.forEach(function (dk) {
+      var mm = monthKeyOf(dk);
+      if (!docs[mm]) docs[mm] = getDoc(mm);
+      var doc = docs[mm];
+      var old = doc.days[dk] || null;
+      doc.days[dk] = normalizeShift({
+        id: old ? old.id : null, date: dk, kind: kind, route: "",
+        confirmed: false, source: old ? "correction" : "manual",
+        imported: old ? !!old.imported : false, updatedAt: now
+      }, dk);
+      doc.updatedAt = now;
+    });
+    var monthDocs = Object.keys(docs).sort().map(function (mm) { return { month: mm, doc: docs[mm] }; });
+    var entries = monthDocs.map(function (it) {
+      var first = dates.filter(function (dk) { return monthKeyOf(dk) === it.month; })[0];
+      var n = dates.filter(function (dk) { return monthKeyOf(dk) === it.month; }).length;
+      return makeJournal(first, "add", "Заполнение периода", kind === "sick" ? "amber" : "green",
+        "Проставлено: " + kindLabel(kind) + " с " + fmtDateShort(from) + " по " + fmtDateShort(to) + " (" + n + " дн.)",
+        null, { kind: kind, from: from, to: to, days: n }, it.month);
+    });
+    commitAction({ label: "Заполнение периода", monthDocs: monthDocs, journalEntries: entries }).then(function (ok) {
+      if (ok) {
+        ui.modal = null;
+        ui.selectedDate = from;
+        ui.status = "Период заполнен: " + dates.length + " дн.";
+        renderInto();
+      }
+    });
+  }
+  function addDaysKey(key, delta) {
+    var p = splitDate(key);
+    var d = new Date(Date.UTC(p.y, p.m - 1, p.d + delta));
+    return keyOf(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+  function fmtDateShort(key) {
+    var p = splitDate(key);
+    return pad2(p.d) + "." + pad2(p.m) + "." + p.y;
   }
   function renderSwapModal() {
     var m = ui.modal;
@@ -1668,6 +1794,7 @@
     var m = ui.modal;
     if (!m) return "";
     if (m.type === "edit") return renderEditModal();
+    if (m.type === "period") return renderPeriodModal();
     if (m.type === "swap") return renderSwapModal();
     if (m.type === "norm") return renderNormModal();
     if (m.type === "profiles") return renderProfilesModal();
@@ -1739,7 +1866,22 @@
     if ((el = closestAttr(t, "data-sch-copy"))) { copyShift(el.getAttribute("data-sch-copy")); return; }
     if ((el = closestAttr(t, "data-sch-delete"))) { deleteShift(el.getAttribute("data-sch-delete")); return; }
     if ((el = closestAttr(t, "data-sch-ics"))) { exportICS(el.getAttribute("data-sch-ics")); return; }
-    if ((el = closestAttr(t, "data-sch-export"))) { exportJSON(); return; }
+    if ((el = closestAttr(t, "data-sch-period"))) { ui.modal = { type: "period", from: (ui.selectedDate || (ui.month + "-01")), to: (ui.selectedDate || (ui.month + "-01")), kind: "vacation", error: "" }; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-period-save"))) { savePeriod(); return; }
+    if ((el = closestAttr(t, "data-sch-second-toggle"))) {
+      var sbox = document.getElementById("schSecondBox");
+      if (sbox) {
+        var show = sbox.style.display === "none";
+        sbox.style.display = show ? "" : "none";
+        el.textContent = show ? "− Скрыть 2-ю часть смены" : "+ 2-я часть смены (разрывная / Мко)";
+      }
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-second-clear"))) {
+      ["schEditStart2", "schEditEnd2"].forEach(function (id) { var n = document.getElementById(id); if (n) n.value = ""; });
+      ["schEditStartPlace2", "schEditEndPlace2"].forEach(function (id) { var n = document.getElementById(id); if (n) n.value = ""; });
+      return;
+    }
     if ((el = closestAttr(t, "data-sch-backups"))) { ui.modal = { type: "backups" }; renderInto(); return; }
     if ((el = closestAttr(t, "data-sch-restore-trash"))) { restoreTrash(el.getAttribute("data-sch-restore-trash") + "-01"); return; }
     if ((el = closestAttr(t, "data-sch-backup-restore"))) { restoreBackup(el.getAttribute("data-sch-backup-restore")); return; }
@@ -1763,12 +1905,6 @@
       ui.preHoliday = !!t.checked;
       saveUISettings();
       renderInto();
-      return;
-    }
-    if (t.getAttribute && t.getAttribute("data-sch-import-file") != null) {
-      var file = t.files && t.files[0];
-      t.value = "";
-      if (file) handleImportFile(file);
       return;
     }
     if (t.getAttribute && t.getAttribute("data-sch-ocr-file") != null) {
@@ -1814,6 +1950,7 @@
     __test: {
       journalTypes: JOURNAL_TYPES,
       shiftInterval: shiftInterval,
+      shiftIntervals: shiftIntervals,
       nightMinutes: nightMinutes,
       calcNormMinutes: calcNormMinutes,
       computeRestMap: computeRestMap,

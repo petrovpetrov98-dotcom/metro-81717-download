@@ -100,13 +100,11 @@
     }
     return null;
   }
+  var TIME_RE = /(?<![\d])([01]?\d|2[0-3])[:.,]([0-5]\d)(?!\d)(?!\s*[.\/]\s*\d)/g;
   function extractTimes(line) {
-    var re = /\b([01]?\d|2[0-3])[:.](\d{2})\b/g;
     var out = [], m;
-    while ((m = re.exec(line))) {
-      var endIdx = m.index + m[0].length;
-      var after = line.slice(endIdx, endIdx + 2);
-      if (after.charAt(0) === "." && /\d/.test(after.charAt(1))) continue;
+    TIME_RE.lastIndex = 0;
+    while ((m = TIME_RE.exec(String(line || "")))) {
       var t = pad2(+m[1]) + ":" + m[2];
       out.push({ value: t, raw: m[0] });
     }
@@ -179,36 +177,130 @@
     return c != null && c < 78;
   }
 
-  function parseOcrText(text, words, fallbackMonth) {
+  function escRe(s) {
+    return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  function cleanOcrLine(line) {
+    return String(line || "")
+      .replace(/[\u00a0\t]/g, " ")
+      .replace(/[|\[\]_]/g, " ")
+      .replace(/(^|\s)[Il](?=\s|$)/g, " $1")
+      .replace(/[«»]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function looksLikeRoute(tok) {
+    if (!tok) return false;
+    var t = String(tok).replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+    if (!t) return false;
+    if (/^(?:[A-Za-zА-Яа-яЁё]{1,2}-)?\d{1,3}[A-Za-zА-Яа-яЁё0-9]{0,4}(?:-[A-Za-zА-Яа-яЁё0-9]{1,4})?$/.test(t)) return true;
+    return false;
+  }
+  var STATEMENT_SKIP_RE = /(выписк|график|работ|бригад|табел|месяц|\bгод\b|итого|подпис|\bдата\b|явка|сдача|\bмаршрут\b|\bчисло\b|\bчас\b)/i;
+
+  /* Разбор строк печатной выписки: таблица с рамками, выходные «В»,
+     маршруты вида 8-3 / Р-2 / 4-2А / Р-3М1 / П-3, восстановление дня по порядку строк. */
+  function parseStatementText(text, words, fallbackMonth) {
     var fb = fallbackMonth || currentMonth();
+    var mp = /^(\d{4})-(\d{2})$/.exec(fb);
+    var year = mp ? +mp[1] : new Date().getFullYear();
+    var month = mp ? +mp[2] : (new Date().getMonth() + 1);
+    var dim = daysInMonth(year, month);
     var confMap = makeConfMap(words);
-    var lines = String(text || "").split(/\r?\n/)
-      .map(function (s) { return s.replace(/\s+/g, " ").trim(); })
-      .filter(Boolean);
+    var rawLines = String(text || "").split(/\r?\n/);
     var records = [];
-    var current = null;
-    function flush() {
-      if (!current) return;
-      finalizeRecord(current, confMap);
-      records.push(current);
-      current = null;
-    }
-    lines.forEach(function (line) {
-      var dateInfo = extractDate(line, fb);
-      if (dateInfo) {
-        flush();
-        current = { dateInfo: dateInfo, lines: [line], raw: line };
-      } else if (current && current.lines.length < 4) {
-        current.lines.push(line);
-        current.raw += " " + line;
+    var lastDay = 0;
+    rawLines.forEach(function (orig) {
+      var line = cleanOcrLine(orig);
+      if (!line) return;
+      var times = extractTimes(line);
+      if (STATEMENT_SKIP_RE.test(line) && times.length === 0) return;
+      var fullDate = extractDate(line, "");
+      if (fullDate && !validDateKey(fullDate.key)) fullDate = null;
+      var dayMatch = /^(\d{1,2})(?!\d)/.exec(line);
+      var dayRaw = dayMatch ? dayMatch[1] : "";
+      var firstToken = line.split(/\s+/)[0] || "";
+      if (dayMatch && firstToken !== dayRaw && looksLikeRoute(firstToken)) dayMatch = null;
+      var explicitDay = null;
+      if (dayMatch) {
+        var dn = +dayMatch[1];
+        if (dn >= 1 && dn <= 31) explicitDay = dn;
+        else dayRaw = "";
+      } else dayRaw = "";
+      var places = extractPlaces(line);
+      var kindText = "";
+      if (/выходн/i.test(line)) kindText = "off";
+      else if (/отпуск/i.test(line) || /(^|\s)ОТ(?=\s|$)/.test(line)) kindText = "vacation";
+      else if (/больничн/i.test(line) || /(^|\s)Б(?=\s|$)/.test(line)) kindText = "sick";
+      var isOffChar = /(^|\s)[ВB](?=\s|$|\.)/.test(line);
+      var kind = "shift";
+      if (times.length >= 1) kind = "shift";
+      else if (kindText) kind = kindText;
+      else if (isOffChar) kind = "off";
+      else return;
+      if (kind !== "shift" && !kindText && !isOffChar) return;
+      var dateKey = "", inferred = false;
+      if (fullDate) dateKey = fullDate.key;
+      else {
+        if (explicitDay == null) {
+          if (times.length === 0) return;
+          if (lastDay >= dim) return;
+          explicitDay = lastDay + 1;
+          inferred = true;
+        }
+        if (explicitDay < 1 || explicitDay > dim) return;
+        dateKey = keyOf(year, month, explicitDay);
       }
-    });
-    flush();
-    records.forEach(function (r, idx) {
-      r.id = uid("r" + idx + "_");
-      r.confirmed = false;
+      var rest = line;
+      function cutToken(str) {
+        if (!str) return;
+        rest = rest.replace(new RegExp("(^|\\s)" + escRe(str) + "(?=\\s|$)", "g"), " ").replace(/\s+/g, " ").trim();
+      }
+      if (fullDate) rest = rest.replace(new RegExp("^\\s*" + escRe(fullDate.raw)), " ").replace(/\s+/g, " ").trim();
+      times.forEach(function (t) { cutToken(t.raw); });
+      places.forEach(function (p) { cutToken(p.raw); });
+      if (!fullDate && dayRaw) rest = rest.replace(new RegExp("^\\s*" + escRe(dayRaw) + "(?=\\s|$)"), " ").replace(/\s+/g, " ").trim();
+      var route = "";
+      if (kind === "shift") {
+        var explicitRoute = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([A-Za-zА-Яа-яЁё0-9\-]{1,10})/i.exec(line);
+        if (explicitRoute) route = explicitRoute[1].replace(/[.,;:]+$/, "");
+        else {
+          var tokens = rest.split(/\s+/).filter(Boolean);
+          for (var ti = 0; ti < tokens.length; ti++) {
+            var tok = tokens[ti].replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+            if (!tok) continue;
+            if (STOP_WORDS[tok.toLowerCase()]) continue;
+            if (looksLikeRoute(tok)) { route = tok; break; }
+          }
+        }
+      }
+      var rec = {
+        id: uid("r" + records.length + "_"),
+        date: dateKey,
+        kind: kind,
+        route: route,
+        reportTime: kind === "shift" && times[0] ? times[0].value : "",
+        handoverTime: kind === "shift" && times[1] ? times[1].value : "",
+        reportPlace: kind === "shift" && places[0] ? places[0].value : "",
+        handoverPlace: kind === "shift" && places[1] ? places[1].value : "",
+        raw: line,
+        confirmed: false,
+        suspect: {
+          date: inferred || (fullDate ? lowConf(confMap, fullDate.raw) : lowConf(confMap, dayRaw)),
+          route: kind === "shift" && (!route || lowConf(confMap, route)),
+          reportTime: kind === "shift" && (!times[0] || lowConf(confMap, times[0].raw)),
+          handoverTime: kind === "shift" && (!times[1] || lowConf(confMap, times[1].raw)),
+          reportPlace: kind === "shift" && (!places[0] || lowConf(confMap, places[0].raw)),
+          handoverPlace: kind === "shift" && (!places[1] || lowConf(confMap, places[1].raw))
+        }
+      };
+      lastDay = +dateKey.slice(8, 10) || lastDay;
+      records.push(rec);
     });
     return records;
+  }
+  function parseOcrText(text, words, fallbackMonth) {
+    return parseStatementText(text, words, fallbackMonth);
   }
 
   function finalizeRecord(rec, confMap) {
@@ -388,14 +480,52 @@
       var img = new Image();
       img.onload = function () {
         try {
-          var maxW = 1400;
-          var scale = Math.min(1, maxW / (img.naturalWidth || 1));
-          var w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-          var h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          var nw = img.naturalWidth || 1, nh = img.naturalHeight || 1;
+          // Поиск светлого листа бумаги на тёмном фоне (яркость > 150)
+          var scanScale = Math.min(1, 1200 / Math.max(nw, nh));
+          var sw = Math.max(1, Math.round(nw * scanScale));
+          var sh = Math.max(1, Math.round(nh * scanScale));
+          var sc = document.createElement("canvas");
+          sc.width = sw; sc.height = sh;
+          var sctx = sc.getContext("2d");
+          sctx.drawImage(img, 0, 0, sw, sh);
+          var box = { x0: 0, y0: 0, x1: nw, y1: nh };
+          try {
+            var data = sctx.getImageData(0, 0, sw, sh).data;
+            var minX = sw, minY = sh, maxX = -1, maxY = -1;
+            for (var y = 0; y < sh; y++) {
+              var row = y * sw * 4;
+              for (var x = 0; x < sw; x++) {
+                var i = row + x * 4;
+                if ((data[i] + data[i + 1] + data[i + 2]) / 3 > 150) {
+                  if (x < minX) minX = x;
+                  if (x > maxX) maxX = x;
+                  if (y < minY) minY = y;
+                  if (y > maxY) maxY = y;
+                }
+              }
+            }
+            if (maxX > minX && maxY > minY) {
+              var padX = Math.round(nw * 0.02), padY = Math.round(nh * 0.02);
+              var bx0 = Math.max(0, Math.floor(minX / scanScale) - padX);
+              var by0 = Math.max(0, Math.floor(minY / scanScale) - padY);
+              var bx1 = Math.min(nw, Math.ceil((maxX + 1) / scanScale) + padX);
+              var by1 = Math.min(nh, Math.ceil((maxY + 1) / scanScale) + padY);
+              if (bx1 > bx0 && by1 > by0) box = { x0: bx0, y0: by0, x1: bx1, y1: by1 };
+            }
+          } catch (scanErr) { }
+          sc.width = 0; sc.height = 0;
+          // Только потом масштабируем сам лист до 1600 px по ширине
+          var cw = box.x1 - box.x0, ch = box.y1 - box.y0;
+          var targetW = 1600;
+          var scale = targetW / cw;
+          if (ch * scale > 6000) scale = 6000 / ch;
+          var w = Math.max(1, Math.round(cw * scale));
+          var h = Math.max(1, Math.round(ch * scale));
           var c = document.createElement("canvas");
           c.width = w; c.height = h;
           var ctx = c.getContext("2d");
-          ctx.drawImage(img, 0, 0, w, h);
+          ctx.drawImage(img, box.x0, box.y0, cw, ch, 0, 0, w, h);
           var preview = c.toDataURL("image/jpeg", 0.82);
           c.width = 0; c.height = 0;
           URL.revokeObjectURL(url);
@@ -569,7 +699,7 @@
       '<div class="ocr-progress-title">' + esc(state.progress || "Распознавание…") + '</div>' +
       '<div class="ocr-progress-bar"><i style="width:' + state.progressPct + '%"></i></div>' +
       '<div class="ocr-progress-text">' + esc((state.progress || "Распознавание…") + " " + state.progressPct + "%") + '</div>' +
-      '<p class="sch-hint">Фото уменьшено до ширины не более 1400 px, переведено в оттенки серого и бинаризовано. Обработка идёт последовательно, одна страница за раз.</p>' +
+      '<p class="sch-hint">Тёмный фон вокруг листа обрезан автоматически, лист приведён к ширине 1600 px, фото переведено в оттенки серого и бинаризовано. Обработка идёт последовательно, одна страница за раз.</p>' +
       '</div>' + renderPhotoCol();
   }
   function renderPreviewStage() {
@@ -630,6 +760,7 @@
           '<button type="button" class="btn ghost small" data-ocr-retry="1"' + (state.busy ? ' disabled' : '') + '>↻ Повторить распознавание</button>' +
           '<span class="ocr-count">Подтверждено: ' + confirmed + ' из ' + recs.length + '</span>' +
         '</div>' +
+        '<details class="ocr-raw"><summary>Показать сырой текст OCR</summary><pre>' + esc(state.text || "") + '</pre></details>' +
         '<div class="ocr-rec-list">' + list + '</div>' +
       '</div></div>' +
       '<div class="ocr-foot">' +
@@ -868,6 +999,7 @@
   window.MetroModules.ocrImport = {
     start: start,
     parseOcrText: parseOcrText,
+    parseStatementText: parseStatementText,
     computeDiff: computeDiff,
     recordsToMonths: recordsToMonths,
     shiftSignature: shiftSignature,
