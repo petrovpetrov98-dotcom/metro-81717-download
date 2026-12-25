@@ -1228,4 +1228,4 @@ function tryBoot() {
     tryBoot();
   }
   window.addEventListener("pywebviewready", startApp);
-})();
+})();
