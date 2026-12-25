@@ -335,6 +335,7 @@
       handoverTime: shift.handoverTime || "",
       reportPlace: shift.reportPlace || "",
       handoverPlace: shift.handoverPlace || "",
+      route2: shift.route2 || "",
       start2: shift.start2 || "",
       startPlace2: shift.startPlace2 || "",
       end2: shift.end2 || "",
@@ -513,6 +514,7 @@
       handoverTime: normHM(raw.handoverTime),
       reportPlace: normalizePlace(raw.reportPlace),
       handoverPlace: normalizePlace(raw.handoverPlace),
+      route2: String(raw.route2 || "").slice(0, 80),
       start2: normHM(raw.start2),
       startPlace2: normalizePlace(raw.startPlace2),
       end2: normHM(raw.end2),
@@ -524,7 +526,7 @@
       updatedAt: Number(raw.updatedAt) || Date.now()
     };
     if (kind !== "shift" || !sh.start2 || !sh.end2) {
-      sh.start2 = ""; sh.end2 = "";
+      sh.route2 = ""; sh.start2 = ""; sh.end2 = "";
       sh.startPlace2 = ""; sh.endPlace2 = "";
     }
     if (kind !== "shift") {
@@ -717,6 +719,87 @@
     return n;
   }
 
+  /* ------------------------------------------------ разрывные смены */
+  function splitMergeCandidate(prev, next) {
+    if (!prev || !next) return null;
+    if (prev.kind !== "shift" || next.kind !== "shift") return null;
+    if (prev.start2 || prev.end2) return null;
+    if (addDaysKey(prev.date, 1) !== next.date) return null;
+    var st1 = parseHM(prev.reportTime), en1 = parseHM(prev.handoverTime);
+    var st2 = parseHM(next.reportTime), en2 = parseHM(next.handoverTime);
+    if (st1 == null || en1 == null || st2 == null || en2 == null) return null;
+    // Сдача вечером или ночью: 21:00–23:59 или 00:00–02:30
+    if (!(en1 >= 21 * 60 || en1 <= 2 * 60 + 30)) return null;
+    // Новая явка утром: 04:00–06:30
+    if (st2 < 4 * 60 || st2 > 6 * 60 + 30) return null;
+    var ivsPrev = shiftIntervals(prev);
+    var ivsNext = shiftIntervals(next);
+    if (!ivsPrev.length || !ivsNext.length) return null;
+    var prevEnd = ivsPrev[ivsPrev.length - 1].end;
+    var nextStart = dayStartAbs(next.date) + st2;
+    var gap = nextStart - prevEnd;
+    // Ночной отстой между сменами: от 2 до 6,5 часов
+    if (gap < 120 || gap > 390) return null;
+    var prevDur = 0, nextDur = 0;
+    ivsPrev.forEach(function (iv) { prevDur += iv.dur; });
+    ivsNext.forEach(function (iv) { nextDur += iv.dur; });
+    // Суммарная длительность обеих частей <= 13 часов
+    if (prevDur + nextDur > 780) return null;
+    return { gapMin: gap, prevDur: prevDur, nextDur: nextDur, totalMin: prevDur + nextDur };
+  }
+  function mergeSplitPure(months, prevDate, nextDate, nextOverride) {
+    var pm = monthKeyOf(prevDate), nm = monthKeyOf(nextDate);
+    var prevDocSrc = months && months[pm];
+    var nextDocSrc = months && months[nm];
+    var prev = prevDocSrc && prevDocSrc.days ? prevDocSrc.days[prevDate] : null;
+    var next = nextOverride || (nextDocSrc && nextDocSrc.days ? nextDocSrc.days[nextDate] : null);
+    if (!prev || !next) return { ok: false, error: "Нет двух смен для объединения" };
+    if (prev.kind !== "shift" || next.kind !== "shift") return { ok: false, error: "Объединять можно только рабочие смены" };
+    if (prev.start2 || prev.end2) return { ok: false, error: "У предыдущей смены уже есть 2-я часть" };
+    if (addDaysKey(prevDate, 1) !== nextDate) return { ok: false, error: "Смены должны стоять на соседних днях" };
+    var cand = splitMergeCandidate(prev, normalizeShift(Object.assign({}, next, { date: nextDate }), nextDate));
+    if (!cand) return { ok: false, error: "Смены не подходят для объединения в разрывную" };
+    var prevDoc = clone(prevDocSrc);
+    var nextDoc = pm === nm ? prevDoc : clone(nextDocSrc || freshMonth(nm));
+    var merged = normalizeShift(Object.assign({}, prev, {
+      start2: next.reportTime, end2: next.handoverTime,
+      startPlace2: next.reportPlace, endPlace2: next.handoverPlace,
+      route2: next.route || "",
+      confirmed: false, source: "correction", updatedAt: Date.now()
+    }), prevDate);
+    prevDoc.days[prevDate] = merged;
+    if (nextDoc.days) delete nextDoc.days[nextDate];
+    prevDoc.updatedAt = Date.now();
+    if (nextDoc !== prevDoc) nextDoc.updatedAt = Date.now();
+    var comment = "Объединено: " + fmtDayMonth(prevDate) + " " + (prev.reportTime || "—") + "–" + (prev.handoverTime || "—") +
+      " + " + fmtDayMonth(nextDate) + " " + (next.reportTime || "—") + "–" + (next.handoverTime || "—") + " → одна разрывная смена";
+    var entry = makeJournal(prevDate, "edit_time", "Объединение смены", "violet", comment, snapShift(prev), snapShift(merged));
+    var docs = [{ month: pm, doc: prevDoc }];
+    if (nextDoc !== prevDoc) docs.push({ month: nm, doc: nextDoc });
+    return { ok: true, merged: merged, docs: docs, entry: entry, comment: comment, gapMin: cand.gapMin };
+  }
+  function fmtDayMonth(key) {
+    var p = splitDate(key);
+    return pad2(p.d) + "." + pad2(p.m);
+  }
+  function mergeSplitNow(prevDate, nextDate, nextOverride) {
+    var res = mergeSplitPure(pd.months, prevDate, nextDate, nextOverride);
+    if (!res.ok) { notify(res.error || "Не удалось объединить смены", true); return; }
+    commitAction({
+      label: "Объединение смен",
+      monthDocs: res.docs,
+      journalEntries: [res.entry]
+    }).then(function (ok) {
+      if (ok) {
+        ui.modal = null;
+        ui.selectedDate = prevDate;
+        ui.status = "Смены объединены в одну разрывную";
+        renderInto();
+        notify(ui.status, false);
+      }
+    });
+  }
+
   /* ------------------------------------------------ изменения */
   function confirmShift(date) {
     var month = monthKeyOf(date);
@@ -745,6 +828,7 @@
     var end2 = qval("schEditEnd2");
     var startPlace2 = qval("schEditStartPlace2");
     var endPlace2 = qval("schEditEndPlace2");
+    var route2 = qval("schEditRoute2");
     if (kind === "shift" && (parseHM(rt) == null || parseHM(ht) == null)) {
       notify("Укажите время явки и сдачи в формате ЧЧ:ММ", true);
       return;
@@ -759,10 +843,30 @@
     var sh = normalizeShift({
       id: old ? old.id : null, date: date, kind: kind, route: route,
       reportTime: rt, handoverTime: ht, reportPlace: rp, handoverPlace: hp,
-      start2: start2, startPlace2: startPlace2, end2: end2, endPlace2: endPlace2,
+      route2: route2, start2: start2, startPlace2: startPlace2, end2: end2, endPlace2: endPlace2,
       confirmed: false, source: old ? "correction" : "manual",
       imported: old ? !!old.imported : false, updatedAt: Date.now()
     }, date);
+    // Если смена стыкуется с вечерней сменой предыдущего дня — предлагаем объединить в разрывную
+    if (kind === "shift") {
+      var prevDate = addDaysKey(date, -1);
+      var prevDocSrc = pd.months[monthKeyOf(prevDate)];
+      var prevShift = prevDocSrc && prevDocSrc.days ? prevDocSrc.days[prevDate] : null;
+      if (prevShift && splitMergeCandidate(prevShift, sh)) {
+        ui.modal = { type: "merge-split", date: date, prevDate: prevDate, shift: sh, error: "" };
+        renderInto();
+        return;
+      }
+    }
+    saveShiftNow(date, sh);
+  }
+
+  function saveShiftNow(date, sh) {
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var old = doc.days[date] || null;
+    var kind = sh.kind;
+    var route = sh.route;
     doc.days[date] = sh;
     doc.updatedAt = Date.now();
     var entries = [];
@@ -776,7 +880,8 @@
       if ((old.reportPlace || "") !== (sh.reportPlace || "") || (old.handoverPlace || "") !== (sh.handoverPlace || "")) changes.push("место");
       if ((old.kind || "") !== (sh.kind || "")) changes.push("тип дня");
       if ((old.start2 || "") !== (sh.start2 || "") || (old.end2 || "") !== (sh.end2 || "") ||
-          (old.startPlace2 || "") !== (sh.startPlace2 || "") || (old.endPlace2 || "") !== (sh.endPlace2 || "")) changes.push("2-я часть");
+          (old.startPlace2 || "") !== (sh.startPlace2 || "") || (old.endPlace2 || "") !== (sh.endPlace2 || "") ||
+          (old.route2 || "") !== (sh.route2 || "")) changes.push("2-я часть");
       if (changes.length) {
         var type = "edit_time", badge = "Правка времени", color = "amber";
         if (sh.imported && old.imported) { type = "import_edit"; badge = "Правка импорта"; }
@@ -1450,7 +1555,7 @@
         '<div class="sch-row"><span class="sch-k">Маршрут</span><b>' + esc(sh.route || "Не указан") + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Явка</span><b>' + esc((sh.reportTime || "—") + (sh.reportPlace ? " · " + sh.reportPlace : "")) + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Сдача</span><b>' + esc((sh.handoverTime || "—") + (sh.handoverPlace ? " · " + sh.handoverPlace : "")) + '</b></div>' +
-        (sh.start2 && sh.end2 ? '<div class="sch-row"><span class="sch-k">2-я часть</span><b>' + esc(sh.start2 + (sh.startPlace2 ? " · " + sh.startPlace2 : "") + " — " + sh.end2 + (sh.endPlace2 ? " · " + sh.endPlace2 : "")) + '</b></div>' : '') +
+        (sh.start2 && sh.end2 ? '<div class="sch-row"><span class="sch-k">2-я часть</span><b>' + esc((sh.route2 ? "маршрут " + sh.route2 + " · " : "") + sh.start2 + (sh.startPlace2 ? " · " + sh.startPlace2 : "") + " — " + sh.end2 + (sh.endPlace2 ? " · " + sh.endPlace2 : "")) + '</b></div>' : '') +
         '<div class="sch-row"><span class="sch-k">Продолжительность</span><b>' + esc(fmtHM(dur) + " (" + fmtText(dur) + ")") + '</b></div>' +
         '<div class="sch-row"><span class="sch-k">Источник данных</span><span class="sch-source">' + esc(sourceLabel(sh.source)) + '</span></div>' +
         '</div>';
@@ -1458,7 +1563,16 @@
       if (rest && rest.nextDate) {
         if (rest.violation) {
           html += '<div class="sch-rest bad">⚠ Нарушение нормы отдыха после смены: недосып ' + esc(fmtText(rest.deficit)) +
-            ' (отдых ' + esc(fmtText(rest.gapMin)) + ' вместо 12:00, следующая смена ' + esc(fmtDateFull(rest.nextDate)) + ')</div>';
+            ' (отдых ' + esc(fmtText(rest.gapMin)) + ' вместо 12:00, следующая смена ' + esc(fmtDateFull(rest.nextDate)) + ')';
+          var nextDaySh = null;
+          try {
+            var ndoc = pd.months[monthKeyOf(rest.nextDate)];
+            nextDaySh = ndoc && ndoc.days ? ndoc.days[rest.nextDate] : null;
+          } catch (e2) { }
+          if (nextDaySh && splitMergeCandidate(sh, nextDaySh)) {
+            html += '<div class="sch-rest-merge"><button type="button" class="btn primary small sch-merge-btn" data-sch-merge-next="' + esc(rest.nextDate) + '">🔗 Объединить со сменой ' + esc(fmtDayMonth(rest.nextDate)) + ' в одну разрывную</button></div>';
+          }
+          html += '</div>';
         } else {
           html += '<div class="sch-rest ok">✓ Отдых после смены: ' + esc(fmtText(rest.gapMin)) + ' (норма ≥ 12:00)</div>';
         }
@@ -1625,6 +1739,7 @@
       '<label>Место сдачи<select id="schEditHandoverPlace">' + optionsHtml(placesList(), sh.handoverPlace || "") + '</select></label></div>' +
       '<button type="button" class="btn ghost small" data-sch-second-toggle="1">' + (showSecond ? '− Скрыть 2-ю часть смены' : '+ 2-я часть смены (разрывная / Мко)') + '</button>' +
       '<div id="schSecondBox" class="sch-second-box"' + (showSecond ? '' : ' style="display:none"') + '>' +
+        '<label>Маршрут 2-й части<input id="schEditRoute2" type="text" maxlength="80" placeholder="Например: 2" value="' + esc(sh.route2 || "") + '"></label>' +
         '<div class="sch-form-row"><label>2-я часть: начало<input id="schEditStart2" type="time" value="' + esc(sh.start2 || "") + '"></label>' +
         '<label>2-я часть: конец<input id="schEditEnd2" type="time" value="' + esc(sh.end2 || "") + '"></label></div>' +
         '<div class="sch-form-row"><label>Место начала 2-й части<select id="schEditStartPlace2">' + optionsHtml(placesList(), sh.startPlace2 || "") + '</select></label>' +
@@ -1635,6 +1750,27 @@
       '<p class="sch-hint">Если время сдачи раньше времени явки, смена считается переходящей через 00:00. Отметки В/ОТ/Б не дают отработанных часов и уменьшают норму месяца только в рабочие дни.</p>' +
       '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
       '<button type="button" class="btn primary small" data-sch-edit-save="1">Сохранить</button></div>' +
+      '</div></div></div>';
+  }
+  function renderMergeSplitModal() {
+    var m = ui.modal;
+    var prevDoc = pd.months[monthKeyOf(m.prevDate)];
+    var prev = prevDoc && prevDoc.days ? prevDoc.days[m.prevDate] : null;
+    var sh = m.shift || { date: m.date };
+    var cand = prev ? splitMergeCandidate(prev, sh) : null;
+    var text = 'Объединить с вечерней сменой ' + esc(fmtDayMonth(m.prevDate)) +
+      (prev ? ' (' + esc((prev.reportTime || "—") + "–" + (prev.handoverTime || "—")) + ')' : '') +
+      ' в одну разрывную смену?';
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Объединение смен</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      '<p>' + text + '</p>' +
+      '<p class="sch-hint">Новая смена ' + esc(fmtDayMonth(m.date)) + ' ' + esc((sh.reportTime || "—") + "–" + (sh.handoverTime || "—")) +
+      ' станет 2-й частью разрывной смены. Запись на ' + esc(fmtDayMonth(m.date)) + ' отдельно создаваться не будет, суммарное рабочее время — ' +
+      (cand ? esc(fmtText(cand.totalMin)) : '—') + ', ночной отстой — ' + (cand ? esc(fmtText(cand.gapMin)) : '—') + '.</p>' +
+      '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-merge-leave="1">Оставить отдельно</button>' +
+      '<button type="button" class="btn primary small" data-sch-merge-confirm="1">Объединить</button></div>' +
       '</div></div></div>';
   }
   function renderPeriodModal() {
@@ -1794,6 +1930,7 @@
     var m = ui.modal;
     if (!m) return "";
     if (m.type === "edit") return renderEditModal();
+    if (m.type === "merge-split") return renderMergeSplitModal();
     if (m.type === "period") return renderPeriodModal();
     if (m.type === "swap") return renderSwapModal();
     if (m.type === "norm") return renderNormModal();
@@ -1866,6 +2003,19 @@
     if ((el = closestAttr(t, "data-sch-copy"))) { copyShift(el.getAttribute("data-sch-copy")); return; }
     if ((el = closestAttr(t, "data-sch-delete"))) { deleteShift(el.getAttribute("data-sch-delete")); return; }
     if ((el = closestAttr(t, "data-sch-ics"))) { exportICS(el.getAttribute("data-sch-ics")); return; }
+    if ((el = closestAttr(t, "data-sch-merge-confirm"))) {
+      if (ui.modal && ui.modal.type === "merge-split") mergeSplitNow(ui.modal.prevDate, ui.modal.date, ui.modal.shift);
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-merge-leave"))) {
+      if (ui.modal && ui.modal.type === "merge-split") saveShiftNow(ui.modal.date, ui.modal.shift);
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-merge-next"))) {
+      var mNext = el.getAttribute("data-sch-merge-next");
+      if (mNext) mergeSplitNow(addDaysKey(mNext, -1), mNext);
+      return;
+    }
     if ((el = closestAttr(t, "data-sch-period"))) { ui.modal = { type: "period", from: (ui.selectedDate || (ui.month + "-01")), to: (ui.selectedDate || (ui.month + "-01")), kind: "vacation", error: "" }; renderInto(); return; }
     if ((el = closestAttr(t, "data-sch-period-save"))) { savePeriod(); return; }
     if ((el = closestAttr(t, "data-sch-second-toggle"))) {
@@ -1951,6 +2101,8 @@
       journalTypes: JOURNAL_TYPES,
       shiftInterval: shiftInterval,
       shiftIntervals: shiftIntervals,
+      splitMergeCandidate: splitMergeCandidate,
+      mergeSplitPure: mergeSplitPure,
       nightMinutes: nightMinutes,
       calcNormMinutes: calcNormMinutes,
       computeRestMap: computeRestMap,
