@@ -123,7 +123,7 @@
   function fmtHM(min) {
     var sign = min < 0 ? "-" : "";
     min = Math.abs(Math.round(min || 0));
-    return sign + Math.floor(min / 60) + ":" + pad2(min % 60);
+    return sign + pad2(Math.floor(min / 60)) + ":" + pad2(min % 60);
   }
   function fmtText(min) {
     var sign = min < 0 ? "-" : "";
@@ -651,6 +651,7 @@
     return {
       doc: doc, autoNorm: autoNorm, manualNorm: manual, normMin: normMin,
       workedMin: workedMin, nightMin: nightMin, deltaMin: workedMin - normMin,
+      overworkMin: Math.max(0, workedMin - normMin), underworkMin: Math.max(0, normMin - workedMin),
       shifts: shifts, offDays: offDays, violations: violations,
       preDays: preDays, preReductionMin: ui.preHoliday ? preDays * 60 : 0
     };
@@ -1290,8 +1291,8 @@
   }
 
   function renderSummaryCards(s) {
-    var deltaCls = s.deltaMin >= 0 ? "ok" : "bad";
-    var deltaSign = s.deltaMin >= 0 ? "+" : "−";
+    var over = s.overworkMin || 0;
+    var overSign = over > 0 ? "+" : "";
     return '<div class="sch-summary">' +
       '<div class="sch-stat-card"><span class="sch-k">Отработано</span>' +
         '<b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
@@ -1299,8 +1300,8 @@
         '<b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт · 36 ч/нед') + '</small>' +
         '<button type="button" class="sch-link-btn" data-sch-norm-edit="1">Изменить</button></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Переработка</span>' +
-        '<b class="' + deltaCls + '">' + deltaSign + esc(fmtHM(Math.abs(s.deltaMin))) + '</b>' +
-        '<small>' + deltaSign + esc(fmtDecimal(Math.abs(s.deltaMin))) + ' ч</small></div>' +
+        '<b class="ok">' + overSign + esc(fmtHM(over)) + '</b>' +
+        '<small>' + overSign + esc(fmtDecimal(over)) + ' ч</small></div>' +
       '</div>';
   }
 
@@ -1451,8 +1452,8 @@
       renderSelectedCard(computeRestMap()) +
       '<div class="sch-foot-actions">' +
         '<button type="button" class="btn ghost small" data-sch-export="1">Экспорт JSON</button>' +
-        '<button type="button" class="btn ghost small" data-sch-import="1">Импорт JSON</button>' +
-        '<button type="button" class="btn ghost small" data-sch-ocr="1">📷 Импорт фото</button>' +
+        '<label class="btn ghost small sch-file-btn">Импорт JSON<input type="file" data-sch-import-file="1" accept=".json,application/json"></label>' +
+        '<label class="btn ghost small sch-file-btn">📷 Импорт фото<input type="file" data-sch-ocr-file="1" accept="image/*"></label>' +
         '<button type="button" class="btn ghost small" data-sch-backups="1">Резервные копии (' + pd.backups.length + ')</button>' +
         (trash ? '<button type="button" class="btn ghost small" data-sch-restore-trash="' + esc(ui.month) + '">↶ Восстановить удалённую (' + trash + ')</button>' : '') +
       '</div>';
@@ -1524,12 +1525,14 @@
 
   function renderStatsTab() {
     var s = calcMonthSummary(ui.month);
-    var deltaSign = s.deltaMin >= 0 ? "+" : "−";
-    var deltaCls = s.deltaMin >= 0 ? "ok" : "bad";
+    var over = s.overworkMin || 0;
+    var under = s.underworkMin || 0;
+    var overSign = over > 0 ? "+" : "";
     var html = renderMonthNav(false) + '<div class="sch-stats">' +
       '<div class="sch-stat-card"><span class="sch-k">Норма месяца</span><b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт') + '</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Отработано</span><b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
-      '<div class="sch-stat-card"><span class="sch-k">Переработка / недоработка</span><b class="' + deltaCls + '">' + deltaSign + esc(fmtHM(Math.abs(s.deltaMin))) + '</b><small>' + deltaSign + esc(fmtDecimal(Math.abs(s.deltaMin))) + ' ч</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Переработка</span><b class="ok">' + overSign + esc(fmtHM(over)) + '</b><small>' + overSign + esc(fmtDecimal(over)) + ' ч</small></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Недоработка</span><b class="' + (under > 0 ? "bad" : "ok") + '">' + esc(fmtHM(under)) + '</b><small>' + esc(fmtDecimal(under)) + ' ч</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Ночные часы (22:00–06:00)</span><b>' + esc(fmtHM(s.nightMin)) + '</b><small>' + esc(fmtText(s.nightMin)) + '</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Смены / выходные, ОТ, Б</span><b>' + s.shifts + ' / ' + s.offDays + '</b></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Предпраздничные часы</span><b>' + s.preDays + ' дн. · −' + esc(fmtDecimal(s.preReductionMin)) + ' ч</b>' +
@@ -1693,8 +1696,6 @@
       '</div>' +
       '<div class="sch-content">' + content + '</div>' +
       (ui.status ? '<div class="sch-statusline">' + esc(ui.status) + '</div>' : '') +
-      '<input type="file" id="schImportFile" data-sch-import-file="1" accept=".json,application/json" style="display:none">' +
-      '<input type="file" id="schOcrFile" data-sch-ocr-file="1" accept="image/*" capture="environment" style="display:none">' +
       renderModal();
   }
 
@@ -1739,8 +1740,6 @@
     if ((el = closestAttr(t, "data-sch-delete"))) { deleteShift(el.getAttribute("data-sch-delete")); return; }
     if ((el = closestAttr(t, "data-sch-ics"))) { exportICS(el.getAttribute("data-sch-ics")); return; }
     if ((el = closestAttr(t, "data-sch-export"))) { exportJSON(); return; }
-    if ((el = closestAttr(t, "data-sch-import"))) { var inp = document.getElementById("schImportFile"); if (inp) inp.click(); return; }
-    if ((el = closestAttr(t, "data-sch-ocr"))) { var oinp = document.getElementById("schOcrFile"); if (oinp) oinp.click(); return; }
     if ((el = closestAttr(t, "data-sch-backups"))) { ui.modal = { type: "backups" }; renderInto(); return; }
     if ((el = closestAttr(t, "data-sch-restore-trash"))) { restoreTrash(el.getAttribute("data-sch-restore-trash") + "-01"); return; }
     if ((el = closestAttr(t, "data-sch-backup-restore"))) { restoreBackup(el.getAttribute("data-sch-backup-restore")); return; }

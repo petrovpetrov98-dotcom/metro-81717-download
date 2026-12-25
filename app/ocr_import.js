@@ -29,7 +29,11 @@
     fallbackMonth: "",
     diff: null,
     imported: null,
-    fileName: ""
+    fileName: "",
+    rotation: 0,
+    sourceData: "",
+    watchdog: null,
+    runId: 0
   };
 
   function esc(v) {
@@ -319,6 +323,31 @@
     });
     return state.scriptPromise;
   }
+  var WATCHDOG_MS = 15000;
+  function clearWatchdog() {
+    if (state.watchdog) { clearTimeout(state.watchdog); state.watchdog = null; }
+  }
+  function bumpWatchdog() {
+    clearWatchdog();
+    if (!state.busy) return;
+    state.watchdog = setTimeout(function () {
+      state.watchdog = null;
+      if (!state.busy) return;
+      state.runId++;
+      state.busy = false;
+      state.stage = "preview";
+      state.error = "Распознавание не отвечает уже 15 секунд. Попробуйте нажать «Распознать текст» ещё раз или выбрать фото поменьше.";
+      terminateWorker();
+      releaseOcrTemp();
+      render();
+    }, WATCHDOG_MS);
+  }
+  function terminateWorker() {
+    var w = state.worker;
+    state.worker = null;
+    state.workerPromise = null;
+    if (w && w.terminate) { try { w.terminate(); } catch (e) { } }
+  }
   function getWorker() {
     if (state.worker) return Promise.resolve(state.worker);
     if (state.workerPromise) return state.workerPromise;
@@ -329,8 +358,10 @@
         corePath: base + "core",
         langPath: base + "lang",
         gzip: true,
+        workerBlobURL: false,
         logger: function (m) {
           if (!m) return;
+          bumpWatchdog();
           state.progress = progressText(m);
           state.progressPct = Math.max(0, Math.min(100, Math.round(Number(m.progress) || 0)));
           updateProgressDom();
@@ -374,6 +405,35 @@
       img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("Не удалось открыть фото")); };
       img.src = url;
     });
+  }
+  function rotatePreview() {
+    if (!state.sourceData || state.busy) return;
+    state.rotation = (state.rotation + 90) % 360;
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var sw = img.naturalWidth || 1, sh = img.naturalHeight || 1;
+        var swap = state.rotation % 180 !== 0;
+        var c = document.createElement("canvas");
+        c.width = swap ? sh : sw;
+        c.height = swap ? sw : sh;
+        var ctx = c.getContext("2d");
+        ctx.translate(c.width / 2, c.height / 2);
+        ctx.rotate(state.rotation * Math.PI / 180);
+        ctx.drawImage(img, -sw / 2, -sh / 2);
+        state.previewData = c.toDataURL("image/jpeg", 0.82);
+        c.width = 0; c.height = 0;
+        render();
+      } catch (e) {
+        state.error = "Не удалось повернуть фото";
+        render();
+      }
+    };
+    img.onerror = function () {
+      state.error = "Не удалось повернуть фото";
+      render();
+    };
+    img.src = state.sourceData;
   }
   function makeProcessedBlob(previewData) {
     return new Promise(function (resolve, reject) {
@@ -420,14 +480,22 @@
     if (state.busy || !state.previewData) return;
     state.busy = true; state.error = ""; state.stage = "ocr";
     state.progress = "Подготовка изображения…"; state.progressPct = 0;
+    var runId = ++state.runId;
     releaseOcrTemp();
     render();
+    bumpWatchdog();
     makeProcessedBlob(state.previewData).then(function (blob) {
+      if (runId !== state.runId) return null;
+      bumpWatchdog();
       state.ocrUrl = URL.createObjectURL(blob);
       return getWorker().then(function (w) {
+        if (runId !== state.runId) return null;
+        bumpWatchdog();
         return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
       });
     }).then(function (res) {
+      if (runId !== state.runId) return;
+      clearWatchdog();
       releaseOcrTemp();
       state.busy = false;
       var data = (res && res.data) || {};
@@ -436,6 +504,9 @@
       state.stage = "review";
       render();
     }).catch(function (err) {
+      if (runId !== state.runId) return;
+      clearWatchdog();
+      terminateWorker();
       releaseOcrTemp();
       state.busy = false;
       state.stage = "review";
@@ -471,6 +542,7 @@
   function renderOverlay() {
     var body;
     if (state.stage === "diff") body = renderDiffStage();
+    else if (state.stage === "preview") body = renderPreviewStage();
     else if (state.stage === "ocr" || state.stage === "prepare") body = renderOcrStage();
     else body = renderReviewStage();
     return '<div class="ocr-shell">' +
@@ -480,13 +552,14 @@
       (state.error ? '<div class="ocr-error">' + esc(state.error) + '</div>' : '') +
       body + '</div>';
   }
-  function renderPhotoCol() {
+  function renderPhotoCol(showRotate) {
     return '<div class="ocr-photo-col">' +
       '<div class="ocr-photo-tools">' +
         '<button type="button" class="sch-icon-btn" data-ocr-zoom="out" aria-label="Уменьшить">−</button>' +
         '<span class="ocr-zoom-label">' + Math.round(state.zoom * 100) + '%</span>' +
         '<button type="button" class="sch-icon-btn" data-ocr-zoom="in" aria-label="Увеличить">+</button>' +
         '<button type="button" class="btn ghost small" data-ocr-zoom="reset">100%</button>' +
+        (showRotate ? '<button type="button" class="btn ghost small" data-ocr-rotate="1"' + (state.busy ? ' disabled' : '') + '>↻ Повернуть на 90°</button>' : '') +
       '</div>' +
       '<div class="ocr-photo-wrap"><img class="ocr-photo" draggable="false" alt="Исходное фото выписки" src="' + esc(state.previewData) + '" style="transform:scale(' + state.zoom + ')"></div>' +
       '</div>';
@@ -498,6 +571,22 @@
       '<div class="ocr-progress-text">' + esc((state.progress || "Распознавание…") + " " + state.progressPct + "%") + '</div>' +
       '<p class="sch-hint">Фото уменьшено до ширины не более 1400 px, переведено в оттенки серого и бинаризовано. Обработка идёт последовательно, одна страница за раз.</p>' +
       '</div>' + renderPhotoCol();
+  }
+  function renderPreviewStage() {
+    return '<div class="ocr-grid">' + renderPhotoCol(true) +
+      '<div class="ocr-list-col">' +
+        '<div class="ocr-card-info">' +
+          '<h3>Проверьте фото перед распознаванием</h3>' +
+          '<p class="sch-hint">Если текст на фото повёрнут боком или вверх ногами, нажмите «↻ Повернуть на 90°», пока фото не станет ровным. Затем нажмите «Распознать текст». Фото никуда не отправляется.</p>' +
+        '</div>' +
+        '<div class="ocr-top-actions">' +
+          '<button type="button" class="btn ghost small" data-ocr-rotate="1"' + (state.busy ? ' disabled' : '') + '>↻ Повернуть на 90°</button>' +
+        '</div>' +
+      '</div></div>' +
+      '<div class="ocr-foot">' +
+        '<button type="button" class="btn ghost small" data-ocr-close="1">Отмена</button>' +
+        '<button type="button" class="btn primary small" data-ocr-run="1"' + (state.busy ? ' disabled' : '') + '>Распознать текст →</button>' +
+      '</div>';
   }
   function suspectClass(r, field) { return r.suspect && r.suspect[field] ? " ocr-suspect" : ""; }
   function selected(v, cur) { return v === cur ? " selected" : ""; }
@@ -620,6 +709,8 @@
       render();
       return;
     }
+    if ((b = t.closest("[data-ocr-rotate]"))) { rotatePreview(); return; }
+    if ((b = t.closest("[data-ocr-run]"))) { runOcr(); return; }
     if ((b = t.closest("[data-ocr-retry]"))) {
       if (state.busy) return;
       state.records.forEach(function (r) { r.confirmed = false; });
@@ -725,9 +816,12 @@
     state.zoom = 1;
     render();
     prepareImage(file).then(function (preview) {
+      state.sourceData = preview;
       state.previewData = preview;
+      state.rotation = 0;
       state.busy = false;
-      runOcr();
+      state.stage = "preview";
+      render();
     }).catch(function (err) {
       state.busy = false;
       state.stage = "review";
@@ -737,14 +831,21 @@
   }
 
   function releasePreview() {
+    clearWatchdog();
+    terminateWorker();
     releaseOcrTemp();
     state.previewData = "";
+    state.sourceData = "";
+    state.rotation = 0;
     if (state.overlay) {
       var img = state.overlay.querySelector(".ocr-photo");
       if (img) { try { img.src = ""; } catch (e) { } }
     }
   }
   function cleanup(removeOverlay) {
+    state.runId++;
+    clearWatchdog();
+    terminateWorker();
     releasePreview();
     state.records = [];
     state.text = "";
