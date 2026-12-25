@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.31)
+   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.32)
    Android APK: нативный Google ML Kit Text Recognition (локально, офлайн).
    Браузер / iPhone: локальный Tesseract.js из www/ocr/ (без CDN).
    Плюс ручной импорт текста из буфера обмена.
@@ -1054,14 +1054,28 @@
     var frac = (opts && opts.minFrac) || 0.85;
     var out = new Uint8Array(gray.length);
     out.set(gray);
+    // Область таблицы по горизонтальным линиям сетки: вертикальные линии
+    // обычно не доходят до краёв листа (сверху и снизу белые поля).
+    var top = -1, bottom = -1;
+    for (var yr = 0; yr < h; yr++) {
+      var darkRow = 0;
+      for (var xr = 0; xr < w; xr++) if (gray[yr * w + xr] < thr) darkRow++;
+      if (darkRow / w > 0.5) { if (top < 0) top = yr; bottom = yr; }
+    }
+    var y0 = 0, y1 = h;
+    if (top >= 0 && bottom - top >= h * 0.15) { y0 = top; y1 = bottom + 1; }
+    var span = Math.max(1, y1 - y0);
     var cols = [];
     for (var x = 0; x < w; x++) {
       var dark = 0;
-      for (var y = 0; y < h; y++) if (gray[y * w + x] < thr) dark++;
-      if (dark / h > frac) cols.push(x);
+      for (var y = y0; y < y1; y++) if (gray[y * w + x] < thr) dark++;
+      if (dark / span > frac) cols.push(x);
     }
+    // Расширяем на 2 px в стороны: сглаженные края линии тоже стираем
     var mark = {};
-    cols.forEach(function (x) { mark[x] = true; if (x > 0) mark[x - 1] = true; if (x < w - 1) mark[x + 1] = true; });
+    cols.forEach(function (cx) {
+      for (var d = -2; d <= 2; d++) { var xx = cx + d; if (xx >= 0 && xx < w) mark[xx] = true; }
+    });
     Object.keys(mark).forEach(function (xs) {
       var x = +xs;
       for (var y = 0; y < h; y++) out[y * w + x] = 255;
@@ -1105,25 +1119,371 @@
     var rows = findTableRows(cleaned, w, h);
     if (!rows.length) return [];
     var targetText = (opts && opts.targetTextHeight) || 54;
-    return rows.map(function (b) {
+    var out = [];
+    rows.forEach(function (b) {
       var bh = Math.max(1, b.y1 - b.y0);
+      // Высота самих символов внутри полосы (без белых полей строки):
+      // именно её увеличиваем до ~54 px.
+      var inkTop = -1, inkBot = -1, inkX0 = w, inkX1 = -1;
+      for (var yy = b.y0; yy < b.y1; yy++) {
+        var dk = 0;
+        for (var xx = 0; xx < w; xx++) {
+          if (cleaned[yy * w + xx] < 150) {
+            dk++;
+            if (xx < inkX0) inkX0 = xx;
+            if (xx > inkX1) inkX1 = xx;
+          }
+        }
+        if (dk > Math.max(2, w * 0.002)) { if (inkTop < 0) inkTop = yy; inkBot = yy; }
+      }
+      if (inkTop < 0 || inkX1 < 0) return; // пустая строка таблицы
+      var textH = Math.max(1, inkBot - inkTop + 1);
       var pad = Math.max(4, Math.round(bh * 0.18));
       var sy0 = Math.max(0, b.y0 - pad), sy1 = Math.min(h, b.y1 + pad);
-      var scale = Math.max(0.5, Math.min(4, targetText / bh));
-      var sw = Math.max(1, Math.round(w * scale));
+      // По горизонтали оставляем только область с текстом: длинные пустые
+      // столбцы справа только мешают распознаванию одной строки.
+      var padX = Math.max(10, Math.round(textH * 0.5));
+      var sx0 = Math.max(0, inkX0 - padX), sx1 = Math.min(w, inkX1 + 1 + padX);
+      var cw = Math.max(1, sx1 - sx0);
+      var scale = Math.max(0.5, Math.min(4, targetText / textH));
+      if (cw * scale > 3200) scale = 3200 / cw;
+      var sw = Math.max(1, Math.round(cw * scale));
       var sh = Math.max(1, Math.round((sy1 - sy0) * scale));
       var buf = new Uint8Array(sw * sh);
+      // Билинейное масштабирование: буквы остаются гладкими
       for (var y = 0; y < sh; y++) {
-        var srcY = Math.min(sy1 - 1, sy0 + Math.floor(y / scale));
+        var fy = sy0 + (y + 0.5) / scale - 0.5;
+        var y0i = Math.floor(fy), ty = fy - y0i;
+        var y1i = Math.min(sy1 - 1, Math.max(sy0, y0i + 1));
+        if (y0i < sy0) y0i = sy0; if (y0i > sy1 - 1) y0i = sy1 - 1;
         for (var x = 0; x < sw; x++) {
-          var srcX = Math.min(w - 1, Math.floor(x / scale));
-          buf[y * sw + x] = cleaned[srcY * w + srcX];
+          var fx = sx0 + (x + 0.5) / scale - 0.5;
+          var x0i = Math.floor(fx), tx = fx - x0i;
+          var x1i = Math.min(sx1 - 1, Math.max(sx0, x0i + 1));
+          if (x0i < sx0) x0i = sx0; if (x0i > sx1 - 1) x0i = sx1 - 1;
+          var p00 = cleaned[y0i * w + x0i], p10 = cleaned[y0i * w + x1i];
+          var p01 = cleaned[y1i * w + x0i], p11 = cleaned[y1i * w + x1i];
+          var top = p00 + (p10 - p00) * tx, bot = p01 + (p11 - p01) * tx;
+          buf[y * sw + x] = Math.round(top + (bot - top) * ty);
         }
       }
-      return { y0: b.y0, y1: b.y1, srcY0: sy0, srcY1: sy1, width: sw, height: sh, scale: scale, gray: buf };
+      out.push({ y0: b.y0, y1: b.y1, srcY0: sy0, srcY1: sy1, srcX0: sx0, srcX1: sx1, width: sw, height: sh, scale: scale, gray: buf });
     });
+    return out;
   }
   // В браузере/на iPhone: готовим мини-Canvas по одной строке таблицы.
+  /* ------------------------------------------- сетка ячеек таблицы (строки × столбцы) */
+  // Вертикальные линии-разделители столбцов по всей высоте таблицы.
+  // Возвращает [{x0, x1, center}] слева направо; при ненадёжном результате — [].
+  function findVerticalSeparators(gray, w, h, opts) {
+    if (!gray || !w || !h) return [];
+    var thr = (opts && opts.threshold) || 128;
+    var frac = (opts && opts.minFrac) || 0.5;
+    var top = -1, bottom = -1;
+    for (var y = 0; y < h; y++) {
+      var darkRow = 0;
+      for (var xr = 0; xr < w; xr++) if (gray[y * w + xr] < thr) darkRow++;
+      if (darkRow / w > 0.5) { if (top < 0) top = y; bottom = y; }
+    }
+    var y0 = 0, y1 = h;
+    if (top >= 0 && bottom - top >= h * 0.1) { y0 = top; y1 = bottom + 1; }
+    var span = Math.max(1, y1 - y0);
+    var groups = [], cur = null;
+    for (var cx = 0; cx < w; cx++) {
+      var dark = 0;
+      for (var yy = y0; yy < y1; yy++) if (gray[yy * w + cx] < thr) dark++;
+      if (dark / span >= frac) {
+        if (!cur) cur = { x0: cx, x1: cx };
+        else cur.x1 = cx;
+      } else if (cur) { groups.push(cur); cur = null; }
+    }
+    if (cur) groups.push(cur);
+    var maxW = Math.max(8, Math.round(w * 0.015));
+    var seps = [];
+    groups.forEach(function (g) {
+      if (g.x1 - g.x0 + 1 <= maxW) seps.push({ x0: g.x0, x1: g.x1, center: Math.round((g.x0 + g.x1) / 2) });
+    });
+    if (seps.length < 2) return [];
+    if (seps[seps.length - 1].center - seps[0].center < w * 0.3) return [];
+    return seps;
+  }
+  // Полосы текста в заданном диапазоне высоты (верхняя часть таблицы или
+  // таблица без частых горизонтальных линий). Вертикальные линии-разделители
+  // не считаются текстом.
+  function splitCellBands(gray, w, h, xL, xR, yStart, yEnd, opts) {
+    var thr = (opts && opts.darkThreshold) || 150;
+    var bands = [], inBand = false, start = 0, last = 0;
+    var minH = Math.max(5, Math.round(h * 0.006));
+    var bandW = Math.max(1, xR - xL + 1);
+    var skip = {};
+    ((opts && opts.seps) || []).forEach(function (sp) {
+      for (var sx = sp.x0 - 2; sx <= sp.x1 + 2; sx++) skip[sx] = true;
+    });
+    for (var y = yStart; y < yEnd; y++) {
+      var dark = 0;
+      for (var x = xL; x <= xR; x++) {
+        if (skip[x]) continue;
+        if (gray[y * w + x] < thr) dark++;
+      }
+      var f = dark / bandW;
+      if (f > 0.5) { if (inBand) { bands.push({ y0: start, y1: last + 1 }); inBand = false; } continue; }
+      if (f >= 0.004) { if (!inBand) { inBand = true; start = y; } last = y; }
+      else if (inBand && y - last > 2) { bands.push({ y0: start, y1: last + 1 }); inBand = false; }
+    }
+    if (inBand) bands.push({ y0: start, y1: last + 1 });
+    return bands.filter(function (b) { return b.y1 - b.y0 >= minH; });
+  }
+  // Нарезка таблицы по сетке ячеек: строки × столбцы. Горизонтальные линии
+  // ищутся по всей высоте листа (от Y=0), верхние строки не теряются.
+  function buildTableCells(gray, w, h, opts) {
+    var res = { ok: false, rows: [], separators: [], columns: [], reason: "" };
+    if (!gray || !w || !h) { res.reason = "bad-input"; return res; }
+    var thr = (opts && opts.threshold) || 150;
+    var seps = findVerticalSeparators(gray, w, h, opts);
+    if (seps.length < 2) { res.reason = "no-columns"; return res; }
+    res.separators = seps;
+    var cols = [];
+    for (var i = 0; i < seps.length - 1; i++) {
+      var cx0 = seps[i].x1 + 1, cx1 = seps[i + 1].x0;
+      if (cx1 - cx0 >= 6) cols.push({ x0: cx0, x1: cx1 });
+    }
+    if (seps[seps.length - 1].x1 < w - Math.max(8, Math.round(w * 0.02))) cols.push({ x0: seps[seps.length - 1].x1 + 1, x1: w - 1 });
+    if (cols.length < 2) { res.reason = "no-columns"; return res; }
+    res.columns = cols;
+    var xL = seps[0].x0, xR = seps[seps.length - 1].x1;
+    var tableW = Math.max(1, xR - xL + 1);
+    var hlines = [];
+    for (var y = 0; y < h; y++) {
+      var dark = 0;
+      for (var x = xL; x <= xR; x++) if (gray[y * w + x] < thr) dark++;
+      if (dark / tableW > 0.5) hlines.push(y);
+    }
+    var hg = [], cur = null;
+    for (var k = 0; k < hlines.length; k++) {
+      if (!cur || hlines[k] > cur.y1 + 1) { if (cur) hg.push(cur); cur = { y0: hlines[k], y1: hlines[k] }; }
+      else cur.y1 = hlines[k];
+    }
+    if (cur) hg.push(cur);
+    var bands = [];
+    var tableTop = hg.length ? hg[0].y0 : 0;
+    if (tableTop > 6) {
+      splitCellBands(gray, w, h, xL, xR, 0, tableTop, { darkThreshold: thr, seps: seps }).forEach(function (b) {
+        bands.push({ y0: b.y0, y1: b.y1, top: true });
+      });
+    }
+    if (hg.length >= 2) {
+      for (var g = 0; g < hg.length - 1; g++) {
+        var by0 = hg[g].y1 + 1, by1 = hg[g + 1].y0;
+        if (by1 - by0 >= 6) bands.push({ y0: by0, y1: by1 });
+      }
+    } else {
+      // Горизонтальных линий почти нет — ищем строки по тексту, не теряя
+      // верхнюю часть листа (сканируем ниже верхней линии до конца).
+      var fromY = hg.length ? hg[0].y1 + 1 : 0;
+      splitCellBands(gray, w, h, xL, xR, fromY, h, { darkThreshold: thr, seps: seps }).forEach(function (b) {
+        bands.push({ y0: b.y0, y1: b.y1 });
+      });
+    }
+    if (!bands.length) { res.reason = "no-rows"; return res; }
+    // 3 px внутрь от линий рамки: сама рамка в кадр ячейки не попадает
+    var inset = 3;
+    var rows = [];
+    bands.forEach(function (b) {
+      var ry0 = b.y0 + inset, ry1 = b.y1 - inset;
+      if (ry1 - ry0 < 4) return;
+      var cells = [];
+      cols.forEach(function (c) {
+        var rx0 = c.x0 + inset, rx1 = c.x1 - inset;
+        if (rx1 - rx0 < 4) { cells.push(null); return; }
+        var dark = 0;
+        for (var yy = ry0; yy < ry1; yy++) {
+          for (var xx = rx0; xx < rx1; xx++) if (gray[yy * w + xx] < 150) dark++;
+        }
+        var area = (ry1 - ry0) * (rx1 - rx0);
+        cells.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1, empty: dark < Math.max(3, Math.round(area * 0.0015)) });
+      });
+      rows.push({ cells: cells });
+    });
+    if (!rows.length) { res.reason = "no-rows"; return res; }
+    res.ok = true;
+    res.rows = rows;
+    return res;
+  }
+  // Одна ячейка → мини-полоса для OCR: обрезка по тексту, увеличение до ~54 px.
+  function renderCellStrip(gray, w, h, cell, opts) {
+    if (!gray || !cell) return null;
+    var targetText = (opts && opts.targetTextHeight) || 54;
+    var inkX0 = cell.x1, inkX1 = -1, inkY0 = cell.y1, inkY1 = -1;
+    for (var y = cell.y0; y < cell.y1; y++) {
+      for (var x = cell.x0; x < cell.x1; x++) {
+        if (gray[y * w + x] < 150) {
+          if (x < inkX0) inkX0 = x;
+          if (x > inkX1) inkX1 = x;
+          if (y < inkY0) inkY0 = y;
+          if (y > inkY1) inkY1 = y;
+        }
+      }
+    }
+    if (inkX1 < 0) return null;
+    var textH = Math.max(1, inkY1 - inkY0 + 1);
+    var padY = Math.max(4, Math.round(textH * 0.25));
+    var padX = Math.max(8, Math.round(textH * 0.35));
+    var sx0 = Math.max(cell.x0, inkX0 - padX), sx1 = Math.min(cell.x1, inkX1 + 1 + padX);
+    var sy0 = Math.max(cell.y0, inkY0 - padY), sy1 = Math.min(cell.y1, inkY1 + 1 + padY);
+    var cw = Math.max(1, sx1 - sx0);
+    var scale = Math.max(0.5, Math.min(4, targetText / textH));
+    if (cw * scale > 1600) scale = 1600 / cw;
+    var sw = Math.max(1, Math.round(cw * scale)), sh = Math.max(1, Math.round((sy1 - sy0) * scale));
+    var buf = new Uint8Array(sw * sh);
+    for (var yy = 0; yy < sh; yy++) {
+      var fy = sy0 + (yy + 0.5) / scale - 0.5;
+      var y0i = Math.floor(fy), ty = fy - y0i;
+      var y1i = Math.min(sy1 - 1, Math.max(sy0, y0i + 1));
+      if (y0i < sy0) y0i = sy0;
+      if (y0i > sy1 - 1) y0i = sy1 - 1;
+      for (var xx = 0; xx < sw; xx++) {
+        var fx = sx0 + (xx + 0.5) / scale - 0.5;
+        var x0i = Math.floor(fx), tx = fx - x0i;
+        var x1i = Math.min(sx1 - 1, Math.max(sx0, x0i + 1));
+        if (x0i < sx0) x0i = sx0;
+        if (x0i > sx1 - 1) x0i = sx1 - 1;
+        var p00 = gray[y0i * w + x0i], p10 = gray[y0i * w + x1i];
+        var p01 = gray[y1i * w + x0i], p11 = gray[y1i * w + x1i];
+        var top2 = p00 + (p10 - p00) * tx, bot2 = p01 + (p11 - p01) * tx;
+        buf[yy * sw + xx] = Math.round(top2 + (bot2 - top2) * ty);
+      }
+    }
+    return { width: sw, height: sh, scale: scale, gray: buf };
+  }
+  // Строки шапки и итогов не становятся сменами
+  function isHeaderRowText(line) {
+    var t = String(line || "").trim();
+    if (!t) return true;
+    if (/выписк/i.test(t)) return true;
+    if (/^(день|дата|число|маршрут|начало|оконч|всего|итого)\b/i.test(t)) return true;
+    if (/(^|\|)\s*(маршрут|начало|оконч|всего|итого)\s*(\||$)/i.test(t)) return true;
+    return false;
+  }
+  function loadGrayFromPreview(previewData) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w0 = img.naturalWidth || 1, h0 = img.naturalHeight || 1;
+          var scale = 1;
+          if (w0 < 1600) scale = Math.min(2, 1800 / w0);
+          var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+          var c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          var ctx = c.getContext("2d");
+          ctx.imageSmoothingEnabled = true;
+          if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, w, h);
+          var d = ctx.getImageData(0, 0, w, h).data;
+          c.width = 0; c.height = 0;
+          var gray = new Uint8Array(w * h);
+          for (var i = 0, p = 0; i < d.length; i += 4, p++) {
+            gray[p] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+          }
+          resolve({ gray: gray, w: w, h: h });
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { reject(new Error("Не удалось обработать фото")); };
+      img.src = previewData;
+    });
+  }
+  function stripToCanvas(st) {
+    var sc = document.createElement("canvas");
+    sc.width = st.width; sc.height = st.height;
+    var sctx = sc.getContext("2d");
+    var imgData = sctx.createImageData(st.width, st.height);
+    var od = imgData.data;
+    for (var k = 0, j = 0; k < st.gray.length; k++, j += 4) {
+      var v = st.gray[k];
+      od[j] = v; od[j + 1] = v; od[j + 2] = v; od[j + 3] = 255;
+    }
+    sctx.putImageData(imgData, 0, 0);
+    return sc;
+  }
+  // Готовит задание для Tesseract: сначала сетка ячеек, при ненадёжных
+  // разделителях — безопасный fallback на построчное чтение со стиранием линий.
+  function buildTableJobFromData(previewData) {
+    return loadGrayFromPreview(previewData).then(function (src) {
+      var grid = buildTableCells(src.gray, src.w, src.h);
+      if (grid.ok) return { mode: "cells", grid: grid, gray: src.gray, w: src.w, h: src.h };
+      var strips = buildRowStrips(src.gray, src.w, src.h);
+      var out = [];
+      strips.forEach(function (st) {
+        out.push({ canvas: stripToCanvas(st), y0: st.y0, y1: st.y1, scale: st.scale, width: st.width, height: st.height });
+      });
+      return { mode: "strips", strips: out };
+    });
+  }
+  function ocrStripCanvas(w, st) {
+    return new Promise(function (resolve) {
+      st.canvas.toBlob(function (b) {
+        try { st.canvas.width = 0; st.canvas.height = 0; } catch (e) { }
+        if (!b) { resolve({ data: { text: "", words: [] } }); return; }
+        var url = URL.createObjectURL(b);
+        w.recognize(url, {}, { text: true, blocks: false, hocr: false, tsv: false }).then(function (res) {
+          try { URL.revokeObjectURL(url); } catch (e) { }
+          resolve(res);
+        }, function () {
+          try { URL.revokeObjectURL(url); } catch (e) { }
+          resolve({ data: { text: "", words: [] } });
+        });
+      }, "image/png");
+    });
+  }
+  function recognizeCellGrid(w, job, runId) {
+    var grid = job.grid, gray = job.gray, gw = job.w, gh = job.h;
+    var rows = grid.rows || [];
+    var totalRows = rows.length;
+    var lines = [], words = [];
+    var rIdx = 0;
+    function nextRow() {
+      if (rIdx >= totalRows) return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
+      if (runId !== state.runId) return Promise.resolve(null);
+      var row = rows[rIdx];
+      var cells = row.cells || [];
+      var cIdx = 0, texts = [], rowNo = rIdx + 1;
+      function nextCell() {
+        if (runId !== state.runId) return Promise.resolve(null);
+        if (cIdx >= cells.length) {
+          var line = texts.filter(function (t) { return t; }).join(" | ");
+          if (line && !isHeaderRowText(line)) lines.push(line);
+          rIdx++;
+          bumpWatchdog();
+          return nextRow();
+        }
+        var cell = cells[cIdx];
+        cIdx++;
+        if (!cell || cell.empty) return nextCell();
+        state.progress = "Строка " + rowNo + " из " + totalRows + ", ячейка " + cIdx + " из " + cells.length + "…";
+        state.progressPct = Math.round(20 + 75 * ((rIdx + (cIdx / Math.max(1, cells.length))) / Math.max(1, totalRows)));
+        updateProgressDom();
+        bumpWatchdog();
+        var st = renderCellStrip(gray, gw, gh, cell);
+        if (!st) return nextCell();
+        var canvas = stripToCanvas(st);
+        return ocrStripCanvas(w, { canvas: canvas }).then(function (res) {
+          try { canvas.width = 0; canvas.height = 0; } catch (e) { }
+          if (runId !== state.runId) return null;
+          var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
+          if (t) texts.push(t);
+          if (res && res.data && res.data.words) {
+            (res.data.words || []).forEach(function (wd) {
+              if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
+            });
+          }
+          bumpWatchdog();
+          return nextCell();
+        });
+      }
+      return nextCell();
+    }
+    return nextRow();
+  }
   function buildRowStripsFromData(previewData) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
@@ -1335,14 +1695,15 @@
         });
       }
       state.ocrUrl = URL.createObjectURL(blob);
-      state.progress = "Построчное распознавание (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
-      return buildRowStripsFromData(state.previewData).then(function (strips) {
-        if (runId !== state.runId) { releaseStrips(strips); return null; }
+      state.progress = "Распознавание таблицы по ячейкам (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
+      return buildTableJobFromData(state.previewData).then(function (job) {
+        if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
         bumpWatchdog();
         return getWorker().then(function (w) {
-          if (runId !== state.runId) { releaseStrips(strips); return null; }
+          if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
           bumpWatchdog();
-          if (!strips.length) {
+          var hasStrips = job && job.mode === "strips" && job.strips.length > 0;
+          if (!job || (job.mode === "strips" && !hasStrips)) {
             // Таблица не найдена — читаем лист целиком, как раньше
             var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
             return Promise.resolve(setPage).then(function () {
@@ -1351,9 +1712,11 @@
               return { engine: "tesseract", res: (res && res.data) || {} };
             });
           }
-          // PSM 7: одиночная строка текста; полосы распознаём строго по одной
+          // PSM 7: одиночная строка/ячейка текста; читаем строго по одной
           var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
           return Promise.resolve(setP).then(function () {
+            if (job.mode === "cells") return recognizeCellGrid(w, job, runId);
+            var strips = job.strips;
             var lines = [], words = [], idx = 0;
             function nextStrip() {
               if (idx >= strips.length) {
@@ -1368,23 +1731,10 @@
               state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
               updateProgressDom();
               bumpWatchdog();
-              return new Promise(function (resolve) {
-                st.canvas.toBlob(function (b) { resolve(b ? URL.createObjectURL(b) : ""); }, "image/png");
-              }).then(function (url) {
-                if (!url) return { data: { text: "", words: [] } };
-                return w.recognize(url, {}, { text: true, blocks: false, hocr: false, tsv: false }).then(function (res) {
-                  try { URL.revokeObjectURL(url); } catch (e) { }
-                  return res;
-                }, function (err) {
-                  try { URL.revokeObjectURL(url); } catch (e) { }
-                  throw err;
-                });
-              }).then(function (res) {
-                // Освобождаем мини-Canvas сразу после строки
-                try { st.canvas.width = 0; st.canvas.height = 0; } catch (e) { }
+              return ocrStripCanvas(w, st).then(function (res) {
                 strips[runIdx] = null;
                 var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
-                if (t) lines.push(t);
+                if (t && !isHeaderRowText(t)) lines.push(t);
                 if (res && res.data && res.data.words) {
                   (res.data.words || []).forEach(function (wd) {
                     if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
@@ -2122,6 +2472,10 @@
     cleanVerticalGridLines: cleanVerticalGridLines,
     findTableRows: findTableRows,
     buildRowStrips: buildRowStrips,
+    findVerticalSeparators: findVerticalSeparators,
+    buildTableCells: buildTableCells,
+    renderCellStrip: renderCellStrip,
+    isHeaderRowText: isHeaderRowText,
     looksLikeRoute: looksLikeRoute,
     isMalformedToken: isMalformedToken,
     preprocessLines: preprocessLines,
