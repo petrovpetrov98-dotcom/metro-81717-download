@@ -379,3 +379,44 @@
   .ocr-rec-foot .ocr-rec-block { order: 2; }
   .ocr-rec-foot .btn { order: 1; }
 }
+
+/* ============================================================
+   v2.0.34: импорт выписки в 1 клик, сводка, ⚠ и кроп в календаре,
+   карточка «Норма месяца»: официальная + личная
+   ============================================================ */
+.ocr-summary { border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; background: #111827; padding: 14px; display: flex; flex-direction: column; gap: 10px; max-width: 720px; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.ocr-summary-head { display: flex; flex-direction: column; gap: 2px; }
+.ocr-summary-head b { font-size: 20px; color: #f8fafc; }
+.ocr-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ocr-sum-item { border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; background: #0b1120; padding: 10px; text-align: center; min-width: 0; }
+.ocr-sum-item b { display: block; font-size: 22px; color: #f8fafc; line-height: 1.2; }
+.ocr-sum-item span { display: block; margin-top: 2px; font-size: 11px; color: #94a3b8; line-height: 1.3; }
+.ocr-sum-item.ok b { color: #34d399; }
+.ocr-sum-item.warn { border-color: rgba(245,158,11,0.55); background: rgba(120,53,15,0.25); }
+.ocr-sum-item.warn b { color: #fcd34d; }
+.ocr-summary-warnline, .ocr-summary-total-warn { padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(245,158,11,0.45); background: rgba(120,53,15,0.22); color: #fde68a; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.ocr-summary-warnlist { border: 1px solid rgba(245,158,11,0.35); border-radius: 10px; background: rgba(120,53,15,0.16); padding: 8px 10px; }
+.ocr-summary-subtitle { font-size: 12px; font-weight: 700; color: #fde68a; margin-bottom: 5px; }
+.ocr-summary-warnlist ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.ocr-summary-warnlist li { font-size: 12px; line-height: 1.4; color: #e2e8f0; overflow-wrap: anywhere; }
+.ocr-summary-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ocr-summary-actions .btn { min-height: 44px; }
+
+.sch-cell.warn-ocr { border-color: rgba(245,158,11,0.7); }
+.dot-warn { background: #f59e0b; }
+.sch-ocr-warn { margin: 0 0 10px; padding: 10px; border-radius: 10px; border: 1px solid rgba(245,158,11,0.55); background: rgba(120,53,15,0.22); display: flex; flex-direction: column; gap: 7px; }
+.sch-ocr-warn-title { font-size: 13px; font-weight: 700; color: #fde68a; line-height: 1.35; }
+.sch-ocr-raw { font-size: 12px; color: #e2e8f0; line-height: 1.4; overflow-wrap: anywhere; }
+.sch-ocr-fields { font-size: 12px; color: #fcd34d; line-height: 1.4; }
+.sch-crop-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sch-crop-zoom-label { min-width: 46px; text-align: center; font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+.sch-crop-view { max-height: 260px; overflow: auto; border: 1px solid rgba(255,255,255,0.1); border-radius: 9px; background: #fff; -webkit-overflow-scrolling: touch; }
+.sch-crop-img { display: block; max-width: 100%; height: auto; transform-origin: top left; transition: transform 0.12s ease; user-select: none; -webkit-user-drag: none; }
+.sch-norm-card .sch-norm-official { font-size: 24px; color: #f8fafc; }
+.sch-norm-official-note { margin-top: 2px; }
+.sch-norm-personal { display: block; margin-top: 4px; font-size: 11.5px; color: #cbd5e1; line-height: 1.35; }
+.sch-norm-personal b { display: inline; font-size: 12px; color: #5eead4; }
+@media (max-width: 768px) {
+  .ocr-summary-grid { grid-template-columns: 1fr 1fr; }
+  .ocr-summary-actions .btn { flex: 1 1 auto; }
+}

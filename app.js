@@ -17,7 +17,7 @@
     winVersion: "v2.0.25",
     apkUrl: FALLBACK.apk,
     exeUrl: FALLBACK.exe,
-    apkSize: "160 МБ",
+    apkSize: "168 МБ",
     exeSize: "149 МБ"
   };
 

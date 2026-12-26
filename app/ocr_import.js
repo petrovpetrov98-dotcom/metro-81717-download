@@ -54,7 +54,7 @@
     scriptPromise: null,
     busy: false,
     applying: false,
-    stage: "prepare", // prepare | preview | paste | ocr | review | diff
+    stage: "prepare", // prepare | ocr | summary (1-click); legacy: preview | paste | review | diff
     progress: "",
     progressPct: 0,
     error: "",
@@ -1083,7 +1083,7 @@
         handoverPlaceBad = !!(placeToks[1] && !placeToks[1].value);
         placeExtra = placeToks.length > 2;
       }
-      errors.route = !route;
+      errors.route = !route || routeAmbiguous || extraRouteTokens.length > 0 || routeGarbage;
       errors.reportPlace = !reportPlace || reportPlaceBad;
       errors.handoverPlace = !handoverPlace || handoverPlaceBad;
 
@@ -1327,6 +1327,68 @@
     res.added.sort(byDate); res.changed.sort(byDate); res.deleted.sort(byDate);
     res.months.sort();
     return res;
+  }
+  function fieldNeedsAttention(r, field) {
+    if (!r) return false;
+    if (field === "totalHours") {
+      if (!r.hasTotal) return false;
+      if (r.totalError == null) evaluateTotal(r);
+      return !!(r.totalError || r.totalSuspect);
+    }
+    if (r.errors && r.errors[field]) return true;
+    return fieldSuspect(r, field);
+  }
+  // Поля строки, из-за которых она сохраняется с пометкой ⚠.
+  function recordWarningFields(r) {
+    var out = [];
+    if (!r) return out;
+    if (!r.errors) validateRecord(r);
+    ALL_REVIEW_FIELDS.forEach(function (f) {
+      if (fieldNeedsAttention(r, f)) out.push(f);
+    });
+    if (!validDateKey(r.date) && out.indexOf("date") < 0) out.push("date");
+    return out;
+  }
+  function recordNeedsReview(r) {
+    return recordWarningFields(r).length > 0;
+  }
+  // Импорт в 1 клик: сохраняются ВСЕ строки месяца. Сомнительные строки
+  // получают needsReview=true (⚠) и не участвуют в расчётах как достоверные.
+  // splitGroupId импортом не назначается — связь разрывной смены подтверждает пользователь.
+  function recordsToMonthsAll(records) {
+    var months = {};
+    (records || []).forEach(function (r) {
+      if (!r) return;
+      if (r.kind === "shift" && isOffLetter(r.route)) r.kind = "off";
+      if (!validDateKey(r.date)) return;
+      var warnFields = recordWarningFields(r);
+      var needsReview = warnFields.length > 0;
+      var m = r.date.slice(0, 7);
+      if (!months[m]) months[m] = { month: m, days: {}, trash: [], normOverrideMin: null };
+      var kind = r.kind || "shift";
+      var route = "", rt = "", ht = "", rp = "", hp = "";
+      if (kind === "shift") {
+        route = String(r.route || "").trim();
+        if (!looksLikeRoute(route)) route = "";
+        rt = normTime(r.reportTime) || "";
+        ht = normTime(r.handoverTime) || "";
+        rp = PLACE_VALUES.indexOf(r.reportPlace || "") >= 0 ? r.reportPlace : "";
+        hp = PLACE_VALUES.indexOf(r.handoverPlace || "") >= 0 ? r.handoverPlace : "";
+      } else {
+        route = "";
+      }
+      var rec = {
+        id: r.id || uid("s"), date: r.date, kind: kind,
+        route: route, reportTime: rt, handoverTime: ht,
+        reportPlace: rp, handoverPlace: hp,
+        confirmed: !needsReview, needsReview: needsReview,
+        ocrRaw: r.raw || "",
+        ocrCrop: needsReview ? { src: r._ocrCropSrc || "", fields: warnFields } : null,
+        source: "import", imported: true, updatedAt: Date.now()
+      };
+      months[m].days[r.date] = rec;
+    });
+    return months;
   }
   // В график попадают только полностью корректные записи. Строки с ошибкой
   // распознавания не сохраняются, splitGroupId не назначается (без автослияния).
@@ -2609,7 +2671,7 @@
       state.runId++;
       state.busy = false;
       state.stage = "preview";
-      state.error = "Распознавание не отвечает уже 25 секунд. Попробуйте нажать «Распознать текст» ещё раз или выбрать фото поменьше.";
+      state.error = "Распознавание не отвечает уже 25 секунд. Выберите фото заново или сделайте снимок поменьше.";
       terminateWorker();
       releaseOcrTemp();
       render();
@@ -2782,9 +2844,9 @@
       state.monthInfo = meta.monthInfo || null;
       state.statementTotal = meta.statementTotal || null;
       state.totalCheck = meta.totalCheck || null;
-      state.stage = "review";
-      if (!state.text.trim()) state.error = "Текст не распознан. Попробуйте другое фото, поверните его или вставьте текст выписки вручную.";
-      else if (!state.records.length) state.error = "Текст распознан, но строк выписки не найдено. Проверьте сырой текст и качество фото.";
+      state.stage = "summary";
+      if (!state.text.trim()) state.error = "Текст не распознан. Попробуйте другое фото или более чёткий снимок.";
+      else if (!state.records.length) state.error = "Текст распознан, но строк выписки не найдено. Проверьте качество фото.";
       render();
     }).catch(function (err) {
       if (runId !== state.runId) return;
@@ -2792,7 +2854,7 @@
       terminateWorker();
       releaseOcrTemp();
       state.busy = false;
-      state.stage = "review";
+      state.stage = "summary";
       state.records = [];
       state.monthInfo = null; state.statementTotal = null; state.totalCheck = null;
       var prefix = (state.engine === "mlkit") ? "Ошибка ML Kit: " : "Ошибка распознавания: ";
@@ -2898,12 +2960,14 @@
       state.boundsInfo = prep.bounds || null;
       state.rotation = 0;
       state.busy = false;
-      state.stage = "preview";
+      // 1 клик: после выбора фото распознавание запускается сразу, без промежуточных экранов.
+      state.stage = "ocr";
       render();
+      runOcr();
     }).catch(function (err) {
       if (runId !== state.runId) return;
       state.busy = false;
-      state.stage = "review";
+      state.stage = "summary";
       state.error = "Не удалось подготовить фото: " + (err && err.message ? err.message : err);
       render();
     });
@@ -2999,13 +3063,15 @@
   }
   function renderOverlay() {
     var body;
-    if (state.stage === "diff") body = renderDiffStage();
+    if (state.stage === "summary") body = renderSummaryStage();
+    else if (state.stage === "diff") body = renderDiffStage();
     else if (state.stage === "preview") body = renderPreviewStage();
     else if (state.stage === "paste") body = renderPasteStage();
     else if (state.stage === "ocr" || state.stage === "prepare") body = renderOcrStage();
     else body = renderReviewStage();
-    var title = state.mode === "paste" ? "Импорт текста выписки · двойная сверка" : "Импорт фото выписки · двойная сверка OCR";
-    var sub = state.mode === "paste"
+    var legacyReview = state.stage === "review";
+    var title = legacyReview ? (state.mode === "paste" ? "Импорт текста выписки · двойная сверка" : "Импорт фото выписки · двойная сверка OCR") : "Добавить выписку";
+    var sub = legacyReview && state.mode === "paste"
       ? "Текст обрабатывается только на этом устройстве и никуда не отправляется."
       : "Распознавание идёт только на этом устройстве. Фото никуда не отправляется.";
     return '<div class="ocr-shell">' +
@@ -3093,6 +3159,146 @@
       '<div class="ocr-foot">' +
         '<button type="button" class="btn ghost small" data-ocr-close="1">Отмена</button>' +
       '</div>';
+  }
+  // Короткая сводка перед вставкой всего месяца в 1 клик + две кнопки.
+  function summaryCounts() {
+    var recs = state.records || [];
+    var shifts = 0, off = 0, clean = 0, warn = 0;
+    recs.forEach(function (r) {
+      if (!r) return;
+      var kind = recordKind(r);
+      if (kind === "shift") shifts++; else if (kind === "off") off++;
+      if (recordNeedsReview(r)) warn++; else clean++;
+    });
+    return { total: recs.length, shifts: shifts, off: off, clean: clean, warn: warn };
+  }
+  function summaryMonthLabel() {
+    if (state.monthInfo && state.monthInfo.month) return monthLabelRu(state.monthInfo.month);
+    for (var i = 0; i < (state.records || []).length; i++) {
+      if (state.records[i] && validDateKey(state.records[i].date)) return monthLabelRu(state.records[i].date.slice(0, 7));
+    }
+    return "—";
+  }
+  function renderSummaryStage() {
+    var c = summaryCounts();
+    var recs = state.records || [];
+    var mi = state.monthInfo;
+    var warnList = [];
+    recs.forEach(function (r) {
+      if (!recordNeedsReview(r)) return;
+      var fields = recordWarningFields(r).map(function (f) {
+        return FIELD_LABELS[f] || (f === "totalHours" ? "Всего" : f);
+      });
+      warnList.push('<li>' + esc(fmtDateFull(r.date)) + ' — ' + esc(fields.join(", ")) + '</li>');
+    });
+    if (state.statementTotal) state.totalCheck = computeStatementTotalCheck(recs, state.statementTotal);
+    else state.totalCheck = null;
+    var tc = state.totalCheck;
+    var totalNote = '';
+    if (tc && tc.status !== "ok") {
+      totalNote = '<div class="ocr-summary-total-warn">⚠ Сумма строк не сходится с «ВСЕГО» (' + esc(tc.status === "incomplete" ? "не заполнено «Всего»: " + tc.missing : "расхождение " + fmtHundredths(Math.abs(tc.delta || 0)) + " ч") + '). Строки будут сохранены как сомнительные.</div>';
+    }
+    var headerWarn = (mi && mi.source === "fallback")
+      ? '<div class="ocr-summary-warnline">Месяц и год не найдены в шапке — использован текущий месяц. Проверьте даты после вставки.</div>'
+      : '';
+    return '<div class="ocr-summary" data-ocr-summary="1">' +
+      '<div class="ocr-summary-head"><span class="sch-k">Месяц и год</span><b data-ocr-sum-month="' + esc(mi && mi.month ? mi.month : "") + '">' + esc(summaryMonthLabel()) + '</b></div>' +
+      headerWarn +
+      '<div class="ocr-summary-grid">' +
+        '<div class="ocr-sum-item"><b data-ocr-sum-shifts="1">' + c.shifts + '</b><span>смен</span></div>' +
+        '<div class="ocr-sum-item"><b data-ocr-sum-off="1">' + c.off + '</b><span>выходных</span></div>' +
+        '<div class="ocr-sum-item ok"><b data-ocr-sum-clean="1">' + c.clean + '</b><span>строк без замечаний</span></div>' +
+        '<div class="ocr-sum-item' + (c.warn ? ' warn' : '') + '"><b data-ocr-sum-warn="1">' + c.warn + '</b><span>строк со знаком ⚠</span></div>' +
+      '</div>' +
+      (warnList.length ? '<div class="ocr-summary-warnlist"><div class="ocr-summary-subtitle">Строки с ⚠ (сохранятся в календаре, время не участвует в расчётах до проверки):</div><ul>' + warnList.join("") + '</ul></div>' : '') +
+      totalNote +
+      '<p class="sch-hint">Кнопка «✓ Вставить в календарь» добавит весь месяц сразу и создаст автоматическую резервную копию. Повторный импорт того же месяца не создаст дублей. Строки с ⚠ можно будет проверить по кропу фото в календаре.</p>' +
+      '<div class="ocr-summary-actions">' +
+        '<button type="button" class="btn ghost small" data-ocr-close="1"' + (state.applying ? ' disabled' : '') + '>Отмена</button>' +
+        '<button type="button" class="btn primary small" data-ocr-insert="1"' + ((!c.total || state.applying) ? ' disabled' : '') + '>' + (state.applying ? 'Вставка…' : '✓ Вставить в календарь') + '</button>' +
+      '</div>' +
+      '</div>';
+  }
+  function rowUnionRect(r) {
+    if (!r || !r.cropRects || !r.cropFrame) return null;
+    var fw = Number(r.cropFrame.w) || 0, fh = Number(r.cropFrame.h) || 0;
+    if (!(fw > 0) || !(fh > 0)) return null;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
+    Object.keys(r.cropRects).forEach(function (k) {
+      var rc = r.cropRects[k];
+      if (!rc) return;
+      any = true;
+      x0 = Math.min(x0, Number(rc.x0) || 0); y0 = Math.min(y0, Number(rc.y0) || 0);
+      x1 = Math.max(x1, Number(rc.x1) || 0); y1 = Math.max(y1, Number(rc.y1) || 0);
+    });
+    if (!any) return null;
+    x0 = Math.max(0, Math.min(fw, x0 - 4)); y0 = Math.max(0, Math.min(fh, y0 - 4));
+    x1 = Math.max(x0 + 1, Math.min(fw, x1 + 4)); y1 = Math.max(y0 + 1, Math.min(fh, y1 + 4));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, frameW: fw, frameH: fh };
+  }
+  // Вырезает из исходного фото строку с ⚠ для показа в календаре.
+  function ensureRecordCrops() {
+    var src = state.cropSourceData;
+    if (!src || typeof Image === "undefined" || typeof document === "undefined") return Promise.resolve();
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          (state.records || []).forEach(function (r) {
+            if (!recordNeedsReview(r)) return;
+            var box = rowUnionRect(r);
+            if (!box) return;
+            var scaleX = img.naturalWidth / box.frameW, scaleY = img.naturalHeight / box.frameH;
+            var sw = Math.max(1, Math.round(box.w * scaleX)), sh = Math.max(1, Math.round(box.h * scaleY));
+            var canvas = document.createElement("canvas");
+            canvas.width = sw; canvas.height = sh;
+            var ctx = canvas.getContext && canvas.getContext("2d");
+            if (!ctx) return;
+            ctx.drawImage(img, Math.round(box.x * scaleX), Math.round(box.y * scaleY), sw, sh, 0, 0, sw, sh);
+            r._ocrCropSrc = canvas.toDataURL("image/jpeg", 0.82);
+          });
+        } catch (e) { }
+        resolve();
+      };
+      img.onerror = function () { resolve(); };
+      img.src = src;
+    });
+  }
+  function quickInsert() {
+    if (state.applying || !state.api || !(state.records || []).length) return;
+    state.applying = true; state.error = ""; render();
+    ensureRecordCrops().then(function () {
+      var months = recordsToMonthsAll(state.records);
+      var keys = Object.keys(months);
+      if (!keys.length) {
+        state.applying = false;
+        state.error = "Нет строк с корректной датой для добавления.";
+        render();
+        return;
+      }
+      var c = summaryCounts();
+      var comment = "Импорт выписки (OCR): строк " + c.total + ", смен " + c.shifts + ", выходных " + c.off +
+        (c.warn ? ", с ⚠: " + c.warn : "");
+      return Promise.resolve(state.api.applyImportedMonths(months, comment)).then(function (ok) {
+        if (ok) {
+          var api = state.api;
+          var target = keys[0];
+          state.applying = false;
+          close();
+          if (api.showMonth) api.showMonth(target);
+          else if (api.refresh) api.refresh();
+          if (api.notify) api.notify("Выписка добавлена в календарь", false);
+        } else {
+          state.applying = false;
+          state.error = "Не удалось добавить выписку. Проверьте место в хранилище.";
+          render();
+        }
+      });
+    }).catch(function (err) {
+      state.applying = false;
+      state.error = "Ошибка добавления: " + (err && err.message ? err.message : err);
+      render();
+    });
   }
   function fieldClass(r, field) {
     if (!r) return "";
@@ -3544,6 +3750,7 @@
     if (!t || !t.closest) return;
     var b;
     if ((b = t.closest("[data-ocr-close]"))) { close(); return; }
+    if ((b = t.closest("[data-ocr-insert]"))) { quickInsert(); return; }
     if ((b = t.closest("[data-ocr-zoom]"))) {
       var z = b.getAttribute("data-ocr-zoom");
       if (z === "in") state.zoom = Math.min(3, Math.round((state.zoom + 0.25) * 100) / 100);
@@ -3793,6 +4000,12 @@
     applyPasteText: applyPasteText,
     parseOcrText: parseOcrText,
     parseStatementText: parseStatementText,
+    recordsToMonthsAll: recordsToMonthsAll,
+    recordWarningFields: recordWarningFields,
+    recordNeedsReview: recordNeedsReview,
+    summaryCounts: summaryCounts,
+    renderSummaryStage: renderSummaryStage,
+    quickInsert: quickInsert,
     parsePasteText: function (text, fallbackMonth) { return parseStatementText(text, [], fallbackMonth); },
     validateRecord: validateRecord,
     revalidateField: revalidateField,
@@ -3850,6 +4063,7 @@
     render: render,
     onClick: onClick,
     onInput: onInput,
+    ensureRecordCrops: ensureRecordCrops,
     allConfirmed: allConfirmed,
     isHeaderRowText: isHeaderRowText,
     looksLikeRoute: looksLikeRoute,

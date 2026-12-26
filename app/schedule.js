@@ -41,6 +41,7 @@
     viewMode: "grid",
     preHoliday: true,
     modal: null,
+    cropZoom: 1,
     status: "",
     undo: {},
     redo: {}
@@ -347,6 +348,7 @@
       endPlace2: shift.endPlace2 || "",
       durationMin: Number(shift.durationMin) || 0,
       confirmed: !!shift.confirmed,
+      needsReview: !!shift.needsReview,
       source: shift.source || "manual",
       splitGroupId: shift.splitGroupId || ""
     });
@@ -490,10 +492,15 @@
   }
 
   /* ------------------------------------------- расчёты и данные */
+  function fieldLabelRu(f) {
+    var map = { date: "Дата", route: "Маршрут", reportTime: "Явка", handoverTime: "Сдача", reportPlace: "Место явки", handoverPlace: "Место сдачи", totalHours: "Всего" };
+    return map[f] || f;
+  }
   function kindLabel(kind) {
     if (kind === "off") return "Выходной";
     if (kind === "vacation") return "Отпуск";
     if (kind === "sick") return "Больничный";
+    if (kind === "donor") return "Донорский день";
     return "Смена";
   }
   function sourceLabel(source) {
@@ -510,7 +517,7 @@
   function normalizeShift(raw, date) {
     raw = raw || {};
     var kind = raw.kind;
-    if (["shift", "off", "vacation", "sick"].indexOf(kind) < 0) kind = "shift";
+    if (["shift", "off", "vacation", "sick", "donor"].indexOf(kind) < 0) kind = "shift";
     var sh = {
       id: String(raw.id || uid("s")),
       date: /^\d{4}-\d{2}-\d{2}$/.test(date || raw.date || "") ? (date || raw.date) : todayKey(),
@@ -527,6 +534,12 @@
       endPlace2: normalizePlace(raw.endPlace2),
       durationMin: 0,
       confirmed: !!raw.confirmed,
+      needsReview: !!raw.needsReview,
+      ocrRaw: String(raw.ocrRaw || "").slice(0, 600),
+      ocrCrop: (raw.ocrCrop && typeof raw.ocrCrop === "object") ? {
+        src: String(raw.ocrCrop.src || "").slice(0, 2000000),
+        fields: Array.isArray(raw.ocrCrop.fields) ? raw.ocrCrop.fields.map(function (f) { return String(f || "").slice(0, 40); }) : []
+      } : null,
       source: ["extract", "manual", "swap", "correction", "import"].indexOf(raw.source) >= 0 ? raw.source : "manual",
       imported: !!raw.imported,
       updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -627,6 +640,8 @@
       var sh = days[keyOf(p.y, p.m, d)];
       if (sh && (sh.kind === "vacation" || sh.kind === "sick")) continue;
       norm += dayMin;
+      // Донорский день уменьшает личную норму ровно на 7,2 ч (432 мин).
+      if (sh && sh.kind === "donor") norm -= DAY_NORM_MIN;
     }
     return {
       normMin: norm, workdays: workdays, preDays: preDays,
@@ -825,10 +840,20 @@
   function calcMonthSummary(month) {
     var doc = pd.months[month] || freshMonth(month);
     var days = doc.days || {};
+    // Официальная норма по производственному календарю (без ОТ/Б/донорских).
+    var officialNorm = calcNormMinutes(month, { days: {} }, ui.preHoliday);
     var autoNorm = calcNormMinutes(month, doc, ui.preHoliday);
     var manual = doc.normOverrideMin != null && isFinite(Number(doc.normOverrideMin));
     var normMin = manual ? Math.round(Number(doc.normOverrideMin)) : autoNorm.normMin;
-    var workedMin = 0, nightMin = 0, shifts = 0, offDays = 0, preDays = 0;
+    var workedMin = 0, nightMin = 0, shifts = 0, offDays = 0, preDays = 0, pendingShifts = 0;
+    var vacDays = 0, sickDays = 0, donorDays = 0;
+    Object.keys(days).forEach(function (dk) {
+      var e = days[dk];
+      if (!e) return;
+      if (e.kind === "vacation") vacDays++;
+      else if (e.kind === "sick") sickDays++;
+      else if (e.kind === "donor") donorDays++;
+    });
     var restMap = computeRestMap();
     var groups = splitGroups();
     var shiftKeys = {};
@@ -841,6 +866,11 @@
         // Связанная разрывная смена считается одной сменой, даже если её части в разных месяцах.
         var shiftKey = (sh.splitGroupId && groups[sh.splitGroupId]) ? sh.splitGroupId : dk;
         if (!shiftKeys[shiftKey]) { shiftKeys[shiftKey] = true; shifts++; }
+        // Строка с «⚠» (неподтверждённое OCR) не участвует в расчётах как достоверная.
+        if (sh.needsReview) {
+          pendingShifts++;
+          return;
+        }
         // Каждая часть добавляет только свои интервалы — часы не задваиваются.
         shiftIntervals(sh).forEach(function (iv) {
           workedMin += iv.dur;
@@ -868,10 +898,13 @@
     var dim = daysInMonth(p.y, p.m);
     for (var d = 1; d <= dim; d++) { if (isPreHoliday(p.y, p.m, d)) preDays++; }
     return {
-      doc: doc, autoNorm: autoNorm, manualNorm: manual, normMin: normMin,
+      doc: doc, autoNorm: autoNorm, manualNorm: manual,
+      officialNormMin: officialNorm.normMin, normMin: normMin,
+      normReductionMin: Math.max(0, officialNorm.normMin - autoNorm.normMin),
+      vacationDays: vacDays, sickDays: sickDays, donorDays: donorDays,
       workedMin: workedMin, nightMin: nightMin, deltaMin: workedMin - normMin,
       overworkMin: Math.max(0, workedMin - normMin), underworkMin: Math.max(0, normMin - workedMin),
-      shifts: shifts, offDays: offDays, violations: violations,
+      shifts: shifts, pendingShifts: pendingShifts, offDays: offDays, violations: violations,
       preDays: preDays, preReductionMin: ui.preHoliday ? preDays * 60 : 0
     };
   }
@@ -908,6 +941,8 @@
   function splitMergeCandidate(prev, next) {
     if (!prev || !next) return null;
     if (prev.kind !== "shift" || next.kind !== "shift") return null;
+    // Строки с «⚠» (ошибки/сомнения OCR) не связываем.
+    if (prev.needsReview || next.needsReview) return null;
     if (prev.start2 || prev.end2 || next.start2 || next.end2) return null;
     // Уже связанные смены (splitGroupId) повторно не связываем.
     if (prev.splitGroupId || next.splitGroupId) return null;
@@ -1107,7 +1142,8 @@
       id: old ? old.id : null, date: date, kind: kind, route: route,
       reportTime: rt, handoverTime: ht, reportPlace: rp, handoverPlace: hp,
       route2: route2, start2: start2, startPlace2: startPlace2, end2: end2, endPlace2: endPlace2,
-      confirmed: false, source: old ? "correction" : "manual",
+      confirmed: !!(old && old.needsReview), needsReview: false,
+      source: old ? "correction" : "manual",
       imported: old ? !!old.imported : false, updatedAt: Date.now(),
       splitGroupId: old ? (old.splitGroupId || "") : ""
     }, date);
@@ -1492,6 +1528,17 @@
       var doc = existing ? clone(existing) : freshMonth(m);
       if (!doc.days) doc.days = {};
       if (!Array.isArray(doc.trash)) doc.trash = [];
+      function daysSig(daysObj) {
+        var out = {};
+        Object.keys(daysObj || {}).sort().forEach(function (k) {
+          var s = daysObj[k] || {};
+          out[k] = JSON.stringify([s.kind || "", s.route || "", s.reportTime || "", s.handoverTime || "",
+            s.reportPlace || "", s.handoverPlace || "", !!s.needsReview, s.splitGroupId || "", s.ocrRaw || "",
+            s.ocrCrop && s.ocrCrop.src ? s.ocrCrop.src.length : 0]);
+        });
+        return JSON.stringify(out);
+      }
+      var beforeDaysJson = daysSig(doc.days || {});
       var srcDays = (src.days && typeof src.days === "object") ? src.days : {};
       Object.keys(srcDays).forEach(function (dk) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || monthKeyOf(dk) !== m) return;
@@ -1506,11 +1553,12 @@
         if (old && old.splitGroupId && !raw.splitGroupId && !sh.start2 && !sh.end2 && sh.kind === "shift" && old.kind === "shift") {
           var sameShift = old.route === sh.route && old.reportTime === sh.reportTime && old.handoverTime === sh.handoverTime &&
             old.reportPlace === sh.reportPlace && old.handoverPlace === sh.handoverPlace;
-          if (sameShift) sh.splitGroupId = old.splitGroupId;
+          if (sameShift) { sh.splitGroupId = old.splitGroupId; if (!sh.ocrCrop && old.ocrCrop) sh.ocrCrop = old.ocrCrop; }
         }
         sh.imported = true;
         sh.source = "import";
-        sh.confirmed = false;
+        sh.needsReview = !!sh.needsReview;
+        sh.confirmed = !sh.needsReview;
         sh.updatedAt = now;
         doc.days[dk] = sh;
       });
@@ -1522,10 +1570,12 @@
         }
       });
       doc.updatedAt = now;
+      // Повторный импорт того же месяца без изменений не создаёт дублей и новой копии.
+      if (daysSig(doc.days) === beforeDaysJson) return;
       docs[m] = doc;
     });
     var months = Object.keys(docs);
-    if (!months.length) return Promise.resolve(false);
+    if (!months.length) return Promise.resolve(true);
     // Импорт заменяет дни в месяцах: связи разрывных смен перепроверяются с учётом остальных месяцев.
     var monthDocs = sanitizeDocsAgainstBase(pd.months, months.map(function (m) { return { month: m, doc: docs[m] }; }));
     var beforeCount = countShifts(pd.months);
@@ -1745,16 +1795,28 @@
       '</div>';
   }
 
+  function normPersonalNote(s) {
+    var parts = [];
+    if (s.vacationDays) parts.push("ОТ: " + s.vacationDays + " дн.");
+    if (s.sickDays) parts.push("Б: " + s.sickDays + " дн.");
+    if (s.donorDays) parts.push("донор: " + s.donorDays + " дн. (−7,2 ч)");
+    return parts.length ? parts.join(", ") : "ОТ/Б/донор нет";
+  }
   function renderSummaryCards(s) {
     var over = s.overworkMin || 0;
     var overSign = over > 0 ? "+" : "";
     return '<div class="sch-summary">' +
       '<div class="sch-stat-card"><span class="sch-k">Отработано</span>' +
-        '<b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
-      '<div class="sch-stat-card"><span class="sch-k">Норма месяца</span>' +
-        '<b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт · 36 ч/нед') + '</small>' +
-        '<button type="button" class="sch-link-btn" data-sch-norm-edit="1">Изменить</button></div>' +
-      '<div class="sch-stat-card"><span class="sch-k">Переработка</span>' +
+        '<b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч' +
+        ((s.pendingShifts || 0) > 0 ? ' · ⚠ не учтено смен: ' + s.pendingShifts : '') + '</small></div>' +
+      '<div class="sch-stat-card sch-norm-card"><span class="sch-k">Норма месяца</span>' +
+        '<b class="sch-norm-official">' + esc(fmtHM(s.officialNormMin != null ? s.officialNormMin : s.normMin)) + '</b>' +
+        '<small class="sch-norm-official-note">официальная норма по производственному календарю</small>' +
+        '<small class="sch-norm-personal">Личная норма: <b>' + esc(fmtHM(s.normMin)) + '</b>' +
+          (s.manualNorm ? ' (ручная правка)' : ' · ' + esc(normPersonalNote(s)) +
+            ((s.normReductionMin || 0) > 0 ? ' · −' + esc(fmtDecimal(s.normReductionMin)) + ' ч' : '')) + '</small>' +
+        '<button type="button" class="sch-link-btn" data-sch-norm-edit="1">Изменить личную норму</button></div>' +
+      '<div class="sch-stat-card"><span class="sch-k">Переработка (от личной нормы)</span>' +
         '<b class="ok">' + overSign + esc(fmtHM(over)) + '</b>' +
         '<small>' + overSign + esc(fmtDecimal(over)) + ' ч</small></div>' +
       '</div>';
@@ -1771,6 +1833,7 @@
     if (sh) {
       if (sh.kind === "shift") {
         var isNight = shiftIntervals(sh).some(function (iv) { return nightMinutes(iv.start, iv.end) > 0; });
+        // Строка с ⚠: время не достоверно, отдельная отметка в календаре.
         var rest = restMap[dk];
         var spinfo = splitInfoFor(dk);
         // У связанной разрывной смены нарушение отдыха относится только ко 2-й части (после её окончания).
@@ -1778,15 +1841,17 @@
         cls += " has-shift";
         if (spinfo) cls += " split-linked";
         if (viol) cls += " violation";
+        if (sh.needsReview) cls += " warn-ocr";
         if (sh.source === "swap" || sh.source === "correction") cls += " edited";
         if (!sh.confirmed) cls += " unconfirmed";
         dots += '<span class="sch-dot dot-shift" title="Смена"></span>';
+        if (sh.needsReview) dots += '<span class="sch-dot dot-warn" title="⚠ Требует проверки: время из выписки не подтверждено"></span>';
         if (isNight) dots += '<span class="sch-dot dot-night" title="Ночная смена"></span>';
         if (spinfo) dots += '<span class="sch-dot dot-split" title="Разрывная смена"></span>';
         if (viol) dots += '<span class="sch-dot dot-violation" title="Нарушение нормы отдыха"></span>';
         if (sh.source === "swap" || sh.source === "correction") dots += '<span class="sch-dot dot-edit" title="Обмен / правка"></span>';
         if (!sh.confirmed) dots += '<span class="sch-dot dot-unseen" title="Не просмотрено"></span>';
-        var routeTxt = (sh.route || "Смена").slice(0, 9);
+        var routeTxt = (sh.needsReview ? "⚠ " : "") + (sh.route || "Смена").slice(0, 9);
         if (spinfo) {
           var otherKey = spinfo.part === 1 ? spinfo.info.part2.date : spinfo.info.part1.date;
           cellTitle = ' title="' + esc(splitMarkText(spinfo.info, spinfo.part)) + '"';
@@ -1797,8 +1862,10 @@
         }
       } else {
         cls += " off";
+        if (sh.needsReview) cls += " warn-ocr";
         dots += '<span class="sch-dot dot-off" title="' + esc(kindLabel(sh.kind)) + '"></span>';
-        sub = '<span class="sch-cell-route">' + esc(sh.kind === "off" ? "В" : (sh.kind === "vacation" ? "ОТ" : "Б")) + '</span>';
+        if (sh.needsReview) dots += '<span class="sch-dot dot-warn" title="⚠ Требует проверки"></span>';
+        sub = '<span class="sch-cell-route">' + esc((sh.needsReview ? "⚠ " : "") + (sh.kind === "off" ? "В" : (sh.kind === "vacation" ? "ОТ" : (sh.kind === "donor" ? "Дн" : "Б")))) + '</span>';
       }
     }
     return '<button type="button" class="' + cls + '" data-sch-day="' + esc(dk) + '"' + cellTitle + '>' +
@@ -1850,8 +1917,8 @@
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
-  function renderSelectedCard(restMap) {
-    var date = ui.selectedDate;
+  function renderSelectedCard(restMap, dateOverride) {
+    var date = dateOverride || ui.selectedDate;
     if (!date) return '<div class="sch-card sch-selected"><div class="sch-empty">Выберите дату в календаре.</div></div>';
     var month = monthKeyOf(date);
     var doc = getDoc(month);
@@ -1866,6 +1933,15 @@
       html += '<div class="sch-empty-inline">Смены нет</div>' +
         '<div class="sch-actions"><button type="button" class="btn primary small" data-sch-add="' + esc(date) + '">+ Добавить смену</button></div>';
     } else if (sh.kind !== "shift") {
+      if (sh.needsReview) {
+        var zz0 = ui.cropZoom || 1;
+        var cropSrc0 = sh.ocrCrop && sh.ocrCrop.src ? sh.ocrCrop.src : "";
+        html += '<div class="sch-ocr-warn" data-sch-ocr-warn="' + esc(date) + '">' +
+          '<div class="sch-ocr-warn-title">⚠ Строка не подтверждена — проверьте по фото</div>' +
+          (sh.ocrRaw ? '<div class="sch-ocr-raw">Из выписки: ' + esc(sh.ocrRaw) + '</div>' : '') +
+          (cropSrc0 ? '<div class="sch-crop-tools"><button type="button" class="sch-icon-btn" data-sch-crop-zoom="out">−</button><span class="sch-crop-zoom-label">' + Math.round(zz0 * 100) + '%</span><button type="button" class="sch-icon-btn" data-sch-crop-zoom="in">+</button><button type="button" class="btn ghost small" data-sch-crop-zoom="reset">100%</button></div><div class="sch-crop-view"><img class="sch-crop-img" alt="Фрагмент выписки" src="' + esc(cropSrc0) + '" style="transform:scale(' + zz0 + ')"></div>' : '') +
+          '<div class="sch-actions"><button type="button" class="btn primary small" data-sch-edit="' + esc(date) + '">✎ Исправить и снять ⚠</button></div></div>';
+      }
       html += '<div class="sch-record"><div class="sch-row"><span class="sch-k">Тип дня</span><b>' + esc(kindLabel(sh.kind)) + '</b></div>' +
         (sh.route ? '<div class="sch-row"><span class="sch-k">Примечание</span><b>' + esc(sh.route) + '</b></div>' : '') +
         '<div class="sch-row"><span class="sch-k">Источник данных</span><span class="sch-source">' + esc(sourceLabel(sh.source)) + '</span></div></div>' +
@@ -1875,6 +1951,23 @@
       var iv = shiftInterval(sh);
       var dur = iv ? iv.dur : 0;
       var spinfo = splitInfoFor(date);
+      if (sh.needsReview) {
+        var zz = ui.cropZoom || 1;
+        var cropSrc = sh.ocrCrop && sh.ocrCrop.src ? sh.ocrCrop.src : "";
+        var cropFields = (sh.ocrCrop && Array.isArray(sh.ocrCrop.fields) ? sh.ocrCrop.fields : []).map(fieldLabelRu);
+        html += '<div class="sch-ocr-warn" data-sch-ocr-warn="' + esc(date) + '">' +
+          '<div class="sch-ocr-warn-title">⚠ Строка не подтверждена — время не участвует в расчётах</div>' +
+          (sh.ocrRaw ? '<div class="sch-ocr-raw">Из выписки: ' + esc(sh.ocrRaw) + '</div>' : '') +
+          (cropFields.length ? '<div class="sch-ocr-fields">Проверьте поля: ' + esc(cropFields.join(", ")) + '</div>' : '') +
+          (cropSrc ? '<div class="sch-crop-tools">' +
+            '<button type="button" class="sch-icon-btn" data-sch-crop-zoom="out" aria-label="Уменьшить">−</button>' +
+            '<span class="sch-crop-zoom-label">' + Math.round(zz * 100) + '%</span>' +
+            '<button type="button" class="sch-icon-btn" data-sch-crop-zoom="in" aria-label="Увеличить">+</button>' +
+            '<button type="button" class="btn ghost small" data-sch-crop-zoom="reset">100%</button></div>' +
+            '<div class="sch-crop-view"><img class="sch-crop-img" draggable="false" alt="Фрагмент выписки" src="' + esc(cropSrc) + '" style="transform:scale(' + zz + ')"></div>' : '') +
+          '<div class="sch-actions"><button type="button" class="btn primary small" data-sch-edit="' + esc(date) + '">✎ Исправить и снять ⚠</button></div>' +
+          '</div>';
+      }
       html += '<div class="sch-record">';
       if (spinfo) {
         html += '<div class="sch-split-mark">🔗 ' + esc(splitMarkText(spinfo.info, spinfo.part)) + '</div>';
@@ -1947,8 +2040,7 @@
       '</div>' +
       renderSelectedCard(computeRestMap()) +
       '<div class="sch-foot-actions">' +
-        '<label class="btn ghost small sch-file-btn">📷 Импорт фото<input type="file" data-sch-ocr-file="1" accept="image/*"></label>' +
-        '<button type="button" class="btn ghost small" data-sch-ocr-paste="1">📋 Вставить текст выписки</button>' +
+        '<label class="btn primary small sch-file-btn">📷 Добавить выписку<input type="file" data-sch-ocr-file="1" accept="image/*"></label>' +
         '<button type="button" class="btn ghost small" data-sch-period="1">📅 Заполнить период</button>' +
         '<button type="button" class="btn ghost small" data-sch-backups="1">Резервные копии (' + pd.backups.length + ')</button>' +
         (trash ? '<button type="button" class="btn ghost small" data-sch-restore-trash="' + esc(ui.month) + '">↶ Восстановить удалённую (' + trash + ')</button>' : '') +
@@ -2026,7 +2118,8 @@
     var under = s.underworkMin || 0;
     var overSign = over > 0 ? "+" : "";
     var html = renderMonthNav(false) + '<div class="sch-stats">' +
-      '<div class="sch-stat-card"><span class="sch-k">Норма месяца</span><b>' + esc(fmtHM(s.normMin)) + '</b><small>' + (s.manualNorm ? 'ручная правка' : 'авторасчёт') + '</small></div>' +
+              '<div class="sch-stat-card sch-norm-card"><span class="sch-k">Норма месяца</span><b class="sch-norm-official">' + esc(fmtHM(s.officialNormMin != null ? s.officialNormMin : s.normMin)) + '</b>' +
+          '<small class="sch-norm-personal">Личная норма: ' + esc(fmtHM(s.normMin)) + (s.manualNorm ? ' (ручная правка)' : ' · ' + esc(normPersonalNote(s))) + '</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Отработано</span><b>' + esc(fmtHM(s.workedMin)) + '</b><small>' + esc(fmtDecimal(s.workedMin)) + ' ч</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Переработка</span><b class="ok">' + overSign + esc(fmtHM(over)) + '</b><small>' + overSign + esc(fmtDecimal(over)) + ' ч</small></div>' +
       '<div class="sch-stat-card"><span class="sch-k">Недоработка</span><b class="' + (under > 0 ? "bad" : "ok") + '">' + esc(fmtHM(under)) + '</b><small>' + esc(fmtDecimal(under)) + ' ч</small></div>' +
@@ -2074,7 +2167,8 @@
         '. Правка сохраняет связь, пока вторая часть остаётся на соседней дате и запись остаётся рабочей сменой.</p>' : '') +
       '<label>Тип дня<select id="schEditKind">' + optionsHtml([
         { value: "shift", label: "Смена" }, { value: "off", label: "Выходной (В)" },
-        { value: "vacation", label: "Отпуск (ОТ)" }, { value: "sick", label: "Больничный (Б)" }
+        { value: "vacation", label: "Отпуск (ОТ)" }, { value: "sick", label: "Больничный (Б)" },
+        { value: "donor", label: "Донорский день (−7,2 ч)" }
       ], kindVal) + '</select></label>' +
       '<label>Маршрут<input id="schEditRoute" type="text" maxlength="80" placeholder="Например: 1" value="' + esc(sh.route || "") + '"></label>' +
       '<div class="sch-form-row"><label>Явка<input id="schEditReportTime" type="time" value="' + esc(sh.reportTime || "") + '"></label>' +
@@ -2135,7 +2229,8 @@
       '<div class="sch-form-row"><label>С<input id="schPeriodStart" type="date" value="' + esc(from) + '"></label>' +
       '<label>По<input id="schPeriodEnd" type="date" value="' + esc(to) + '"></label></div>' +
       '<label>Тип дня<select id="schPeriodKind">' + optionsHtml([
-        { value: "vacation", label: "Отпуск ОТ" }, { value: "sick", label: "Больничный Б" }, { value: "off", label: "Выходной В" }
+        { value: "vacation", label: "Отпуск ОТ" }, { value: "sick", label: "Больничный Б" },
+        { value: "off", label: "Выходной В" }, { value: "donor", label: "Донорский день" }
       ], kind) + '</select></label>' +
       '<p class="sch-hint">Отметки будут проставлены на каждый день периода, включая выходные. Дни «ОТ» и «Б» уменьшают норму месяца только в рабочие дни (Пн–Пт, не праздник); за субботу, воскресенье и праздники норма не вычитается.</p>' +
       '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
@@ -2151,7 +2246,7 @@
     function bad(msg) { m.error = msg; m.from = from; m.to = to; m.kind = kind; renderInto(); }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) { bad("Укажите даты начала и конца периода"); return; }
     if (to < from) { bad("Дата «По» раньше даты «С»"); return; }
-    if (["vacation", "sick", "off"].indexOf(kind) < 0) kind = "vacation";
+    if (["vacation", "sick", "off", "donor"].indexOf(kind) < 0) kind = "vacation";
     var dates = [];
     var cur = from;
     while (cur <= to && dates.length <= 366) { dates.push(cur); cur = addDaysKey(cur, 1); }
@@ -2345,7 +2440,14 @@
       saveUISettings(); renderInto(); return;
     }
     if ((el = closestAttr(t, "data-sch-viewmode"))) { ui.viewMode = el.getAttribute("data-sch-viewmode"); saveUISettings(); renderInto(); return; }
-    if ((el = closestAttr(t, "data-sch-day"))) { ui.selectedDate = el.getAttribute("data-sch-day"); saveUISettings(); renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-day"))) { ui.selectedDate = el.getAttribute("data-sch-day"); ui.cropZoom = 1; saveUISettings(); renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-crop-zoom"))) {
+      var cz = el.getAttribute("data-sch-crop-zoom");
+      if (cz === "in") ui.cropZoom = Math.min(4, Math.round(((ui.cropZoom || 1) + 0.5) * 100) / 100);
+      else if (cz === "out") ui.cropZoom = Math.max(1, Math.round(((ui.cropZoom || 1) - 0.5) * 100) / 100);
+      else ui.cropZoom = 1;
+      renderInto(); return;
+    }
     if ((el = closestAttr(t, "data-sch-add"))) { ui.modal = { type: "edit", date: el.getAttribute("data-sch-add"), isNew: true }; renderInto(); return; }
     if ((el = closestAttr(t, "data-sch-ocr-paste"))) {
       if (window.MetroModules && window.MetroModules.ocrImport && window.MetroModules.ocrImport.startPaste) {
@@ -2457,6 +2559,14 @@
       getMonths: function () { return clone(pd.months); },
       applyImportedMonths: applyImportedMonths,
       normalizeShift: normalizeShift,
+      showMonth: function (month) {
+        if (/^\d{4}-\d{2}$/.test(String(month || ""))) {
+          ui.month = month;
+          ui.selectedDate = null;
+          saveUISettings();
+        }
+        renderInto();
+      },
       refresh: function () { renderInto(); },
       notify: notify
     };
@@ -2504,6 +2614,8 @@
       __setModal: function (m) { ui.modal = m ? clone(m) : null; },
       __getModal: function () { return ui.modal ? clone(ui.modal) : null; },
       calcMonthSummary: calcMonthSummary,
+      renderSelectedCard: renderSelectedCard,
+      renderSummaryCards: renderSummaryCards,
       __setData: function (months, journal, backups) {
         ui.profileId = BASE_PROFILE;
         pd.months = clone(months || {});
