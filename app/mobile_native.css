@@ -37,7 +37,7 @@
   .app-shell > main, #main, .main {
     flex: 1 1 0% !important; min-height: 0 !important; height: auto !important; max-height: none !important;
     overflow-y: auto !important; overflow-x: hidden !important;
-    padding: 6px 8px calc(66px + env(safe-area-inset-bottom, 0px)) 8px !important; display: block !important;
+    padding: 6px 8px calc(54px + env(safe-area-inset-bottom, 0px)) 8px !important; display: block !important;
   }
   #view { min-height: 0 !important; }
   .view-inner { height: auto !important; max-height: none !important; padding: 0 !important; overflow: visible !important; }
@@ -54,7 +54,7 @@
     position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
     height: auto !important; min-height: 0 !important; z-index: 9999 !important;
     padding-top: 6px !important;
-    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px) * 0.5) !important;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)) !important;
     display: flex !important; align-items: center !important;
     background: var(--panel) !important; border-top: 1px solid var(--line) !important;
     box-shadow: 0 -6px 20px rgba(0,0,0,0.45) !important;
@@ -119,7 +119,7 @@
 
   /* ---------- books ---------- */
   /* максимальная площадь под чтение: без отступов и карточек */
-  #main.mob-books-open { padding: 0 0 calc(68px + env(safe-area-inset-bottom, 0px)) 0 !important; }
+  #main.mob-books-open { padding: 0 0 calc(54px + env(safe-area-inset-bottom, 0px)) 0 !important; }
   #main.mob-books-open .view-inner { padding: 0 !important; }
   .book-reader {
     display: flex !important; flex-direction: column !important; gap: 0 !important;
