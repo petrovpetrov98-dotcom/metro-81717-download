@@ -55,30 +55,36 @@
 .sch-viewseg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; background: #0b1120; flex-wrap: nowrap; }
 .sch-viewseg button { border: 0; background: transparent; color: #94a3b8; padding: 7px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .sch-viewseg button.active { background: rgba(20,184,166,0.2); color: #5eead4; }
-.sch-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; width: 100%; }
+.sch-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; width: 100%; }
+.sch-wd { border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 2px; padding-bottom: 3px; }
 .sch-wd { text-align: center; font-size: 11px; font-weight: 700; color: #94a3b8; padding: 3px 0 5px; }
 .sch-cell {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-  gap: 2px; min-width: 0; min-height: 58px; padding: 5px 2px 4px; border-radius: 10px;
-  border: 1px solid rgba(255,255,255,0.06); background: #0b1120; color: #e2e8f0;
+  gap: 2px; min-width: 0; min-height: 56px; padding: 4px 2px 3px; border-radius: 9px;
+  border: 1px solid rgba(255,255,255,0.07); background: #0b121f; color: #e2e8f0;
   font-family: inherit; cursor: pointer; overflow: hidden;
 }
 .sch-cell-empty { background: transparent; border-color: transparent; cursor: default; }
-.sch-cell.today { border-color: rgba(59,130,246,0.6); }
-.sch-cell.selected { background: rgba(20,184,166,0.16); border-color: #14b8a6; }
-.sch-cell.violation { border-color: #ef4444; box-shadow: inset 0 0 0 1px rgba(239,68,68,0.6); }
-.sch-cell.edited { background-image: linear-gradient(180deg, rgba(139,92,246,0.16), transparent); }
+.sch-cell.today { border-color: rgba(96,165,250,0.85); background: rgba(59,130,246,0.12); box-shadow: inset 0 0 0 1px rgba(96,165,250,0.18); }
+.sch-cell.selected { background: rgba(20,184,166,0.2); border-color: #2dd4bf; box-shadow: inset 0 0 0 1px rgba(45,212,191,0.18); }
+.sch-cell.violation { border-color: rgba(248,113,113,0.75); box-shadow: inset 0 0 0 1px rgba(248,113,113,0.22); }
+.sch-cell.edited { border-color: rgba(167,139,250,0.45); }
 .sch-cell.off { background: rgba(148,163,184,0.06); }
-.sch-cell-num { font-size: 13px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.sch-cell-route { font-size: 9.5px; color: #94a3b8; line-height: 1.1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sch-cell-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: auto; min-height: 6px; max-width: 100%; }
+.sch-cell.weekend-off { background: linear-gradient(180deg, rgba(16,185,129,0.2), rgba(16,185,129,0.08)); border-color: rgba(52,211,153,0.34); box-shadow: inset 0 0 0 1px rgba(52,211,153,0.07); }
+.sch-cell.weekend-off.selected { background: linear-gradient(180deg, rgba(20,184,166,0.32), rgba(16,185,129,0.16)); border-color: #14b8a6; }
+.sch-cell.weekend-off .sch-cell-num { color: #ecfdf5; }
+.sch-cell.weekend-off .sch-cell-route { color: #6ee7b7; background: rgba(16,185,129,0.2); border: 1px solid rgba(52,211,153,0.35); border-radius: 999px; padding: 0 5px; font-weight: 700; font-size: 9px; line-height: 1.35; }
+.dot-weekend { background: #34d399; }
+.sch-cell-num { font-size: 13.5px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: #f8fafc; }
+.sch-cell-route { font-size: 9.5px; color: #cbd5e1; line-height: 1.15; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.sch-cell-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: auto; min-height: 7px; max-width: 100%; }
 .sch-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
 .dot-shift { background: #14b8a6; }
 .dot-night { background: #f59e0b; }
 .dot-violation { background: #ef4444; }
 .dot-edit { background: #a78bfa; }
 .dot-off { background: #94a3b8; }
-.dot-unseen { background: transparent; border: 1.5px solid #e2e8f0; width: 6px; height: 6px; }
+.dot-unseen { background: transparent; border: 1.5px solid #cbd5e1; width: 5px; height: 5px; }
 
 /* таблица выписки */
 .sch-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
@@ -185,11 +191,11 @@
   .sch-summary, .sch-stats { grid-template-columns: 1fr 1fr; }
   .sch-summary .sch-stat-card:last-child { grid-column: 1 / -1; }
   .sch-stat-card b { font-size: 19px; }
-  .sch-cell { min-height: 52px; border-radius: 8px; padding: 4px 1px 3px; }
+  .sch-cell { min-height: 50px; border-radius: 8px; padding: 3px 1px 2px; }
   .sch-cell-num { font-size: 12px; }
   .sch-cell-route { font-size: 8.5px; }
   .sch-cell-split { font-size: 7.5px; }
-  .sch-dot { width: 5px; height: 5px; }
+  .sch-dot { width: 4px; height: 4px; }
   .dot-unseen { width: 5px; height: 5px; }
   .sch-compare { grid-template-columns: 1fr; }
   .sch-arrow { transform: rotate(90deg); padding: 2px 0; }
@@ -270,3 +276,21 @@
   #mainnav .nav-btn { padding: 2px 0 !important; gap: 0 !important; font-size: 7.5px !important; }
   #mainnav .nav-btn span { letter-spacing: -0.2px; }
 }
+
+/* Компактное уведомление о связывании разрывной смены */
+.sch-toast {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  z-index: 10060; max-width: min(92vw, 560px);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 12px;
+  background: rgba(15,23,42,0.96); border: 1px solid rgba(45,212,191,0.35);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.45); color: #e2e8f0;
+  font-size: 13px; line-height: 1.35;
+}
+.sch-toast span { flex: 1 1 auto; min-width: 0; }
+.sch-toast-btn {
+  min-height: 34px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid rgba(245,158,11,0.45); background: rgba(245,158,11,0.14);
+  color: #fde68a; font-size: 12px; font-weight: 700; font-family: inherit; cursor: pointer;
+}
+.sch-toast-btn:active { background: rgba(245,158,11,0.24); }

@@ -34,6 +34,7 @@
   var renderPending = false;
 
   var ui = {
+    toast: null,
     profileId: BASE_PROFILE,
     month: "",
     sub: "calendar",
@@ -1186,6 +1187,10 @@
         ui.modal = null;
         ui.selectedDate = prevDate;
         ui.status = "Смены связаны в разрывную (обе даты сохранены)";
+        ui.toast = {
+          text: "Связана разрывная смена (" + fmtDayMonth(prevDate) + " + " + fmtDayMonth(nextDate) + ")",
+          unlinkDate: nextDate
+        };
         renderInto();
         notify(ui.status, false);
       }
@@ -1224,6 +1229,7 @@
     };
   }
   function unlinkSplitNow(date) {
+    ui.toast = null;
     var res = unlinkSplitPure(pd.months, date);
     if (!res.ok) { notify(res.error || "Не удалось разделить связь", true); return; }
     commitAction({
@@ -1256,6 +1262,7 @@
   function modalSaveEdit() {
     var m = ui.modal;
     if (!m || m.type !== "edit") return;
+    ui.toast = null;
     var date = m.date;
     var kind = qval("schEditKind") || "shift";
     var route = qval("schEditRoute");
@@ -1315,8 +1322,8 @@
       var strictCand = prevShift ? splitMergeCandidate(prevShift, sh) : null;
       var tailCand = (!strictCand && prevShift) ? tailMergeCandidate(prevShift, sh) : null;
       if (strictCand || tailCand) {
-        ui.modal = { type: "merge-split", date: date, prevDate: prevDate, shift: sh, error: "", allowTail: !strictCand };
-        renderInto();
+        // Связывание происходит автоматически, без большого модального окна.
+        mergeSplitNow(prevDate, date, sh, { allowTail: !strictCand });
         return;
       }
     }
@@ -1359,6 +1366,7 @@
   }
 
   function saveShiftNow(date, sh) {
+    ui.toast = null;
     var month = monthKeyOf(date);
     var doc = getDoc(month);
     var old = doc.days[date] || null;
@@ -1989,7 +1997,8 @@
         }
       } else {
         cls += " off";
-        dots += '<span class="sch-dot dot-off" title="' + esc(kindLabel(sh.kind)) + '"></span>';
+        if (sh.kind === "off") cls += " weekend-off";
+        dots += '<span class="sch-dot dot-off' + (sh.kind === "off" ? " dot-weekend" : "") + '" title="' + esc(kindLabel(sh.kind)) + '"></span>';
         sub = '<span class="sch-cell-route">' + esc(sh.kind === "off" ? "В" : (sh.kind === "vacation" ? "ОТ" : (sh.kind === "donor" ? "Дн" : "Б"))) + '</span>';
       }
     }
@@ -2029,7 +2038,7 @@
       var tinfo = sh.kind === "shift" ? splitInfoFor(dk) : null;
       var routeCell = sh.kind === "shift" ? (sh.route || "—") : kindLabel(sh.kind);
       if (tinfo) routeCell += " · " + (tinfo.part === 2 ? ("ч.2 от " + fmtDayMonth(tinfo.info.part1.date)) : ("ч.1 → " + fmtDayMonth(tinfo.info.part2.date)));
-      rows += '<tr data-sch-day="' + esc(dk) + '"><td>' + esc(pad2(d) + "." + pad2(p.m)) + '</td>' +
+      rows += '<tr data-sch-day="' + esc(dk) + '"' + (sh.kind === "off" ? ' class="sch-table-off"' : '') + '><td>' + esc(pad2(d) + "." + pad2(p.m)) + '</td>' +
         '<td>' + esc(routeCell) + '</td>' +
         '<td>' + esc(sh.reportTime || "—") + '</td><td>' + esc(sh.handoverTime || "—") + '</td>' +
         '<td>' + esc((sh.reportPlace || "—") + " / " + (sh.handoverPlace || "—")) + '</td>' +
@@ -2310,14 +2319,27 @@
         (route.modified ? '<button type="button" class="sch-route-reset" data-sch-route-reset="' + esc(route.code) + '" title="Вернуть заводское значение">↺ Сбросить к заводскому</button>' : '') +
         '</div>';
     }).join("");
-    if (!items) items = '<div class="sch-empty-inline">Маршруты не найдены</div>';
+    if (!items) items = "";
+    var rec = presetCategory(presetCategoryForDate(date));
+    var recNote = 'Рекомендация для этой даты: ' + esc(rec.label) + ' — ' + esc(rec.title) +
+      (picker.cat === rec.id ? '' : ' · выбран ' + esc(cat.label) + ' — ' + esc(cat.title)) +
+      ' · любой справочник доступен в любой день';
     return '<div class="sch-picker">' +
-      '<div class="sch-picker-head"><b>Выбор смен · ' + esc(cat.label + " — " + cat.title) + '</b>' +
+      '<div class="sch-picker-head">' +
+        '<div class="sch-picker-date"><span class="sch-picker-date-k">Дата смены</span><b>' + esc(fmtDateFull(date)) + '</b></div>' +
         '<button type="button" class="btn ghost small sch-route-add" data-sch-add-route="1">+ Добавить свою смену</button></div>' +
-      '<div class="sch-picker-tabs">' + tabs + '</div>' +
-      '<input id="schRouteSearch" class="sch-route-search" type="search" placeholder="Поиск: маршрут, время, место…" value="' + esc(picker.query || "") + '" autocomplete="off">' +
+      '<div class="sch-picker-warning" role="note">ВНИМАНИЕ — ПРОВЕРЬТЕ СМЕНУ: перед добавлением обязательно сверьте маршрут, время явки и сдачи с официальной выпиской</div>' +
+      '<div class="sch-picker-tabs" role="tablist" aria-label="Справочник маршрутов">' + tabs + '</div>' +
+      '<div class="sch-picker-rec">' + recNote + '</div>' +
+      '<div class="sch-search-wrap">' +
+        '<span class="sch-search-icon" aria-hidden="true">⌕</span>' +
+        '<input id="schRouteSearch" class="sch-route-search" type="search" placeholder="Код, время, место…" value="' + esc(picker.query || "") + '" autocomplete="off" enterkeyhint="search">' +
+        '<button type="button" class="sch-search-clear" data-sch-search-clear="1" aria-label="Очистить поиск" title="Очистить"' + (picker.query ? '' : ' hidden') + '>✕</button>' +
+      '</div>' +
       tailBanner +
-      '<div class="sch-route-list">' + items + '</div>' +
+      '<div class="sch-route-list">' + items +
+        '<div class="sch-route-empty"' + (items.indexOf("sch-route-item") >= 0 ? ' hidden' : '') + '>Маршруты не найдены</div>' +
+      '</div>' +
       '</div>';
   }
   function renderEditModal() {
@@ -2341,15 +2363,18 @@
     var pickedTail = pickedRoute ? suggestMorningTails(prevShift, date, m.picker.cat).filter(function (t) {
       return t.route.code === pickedRoute.code && (!d.reportTime || d.reportTime === t.route.start);
     })[0] : null;
-    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
-      '<div class="sch-modal-head"><h3>' + (doc && doc.days && doc.days[date] ? "Изменить запись" : "Новая запись") + ' · ' + esc(fmtDateFull(date)) + '</h3>' +
-      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal sch-modal-picker" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>Выбор смены</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1" aria-label="Закрыть">✕</button></div>' +
       '<div class="sch-form">' +
       (editSplitInfo ? '<p class="sch-hint sch-split-edit-hint">🔗 ' + esc(splitMarkText(editSplitInfo.info, editSplitInfo.part)) +
         '. Правка сохраняет связь, пока вторая часть остаётся на соседней дате и запись остаётся рабочей сменой.</p>' : '') +
       renderRoutePicker(date, m) +
       (pickedTail ? '<p class="sch-hint sch-tail-hint">🌙 Выбран утренний хвост после ночной смены ' + esc(fmtDayMonth(addDaysKey(date, -1))) +
         '. При сохранении будет предложено связать смены в разрывную на двух датах (splitGroupId).</p>' : '') +
+      '<details class="sch-manual-edit">' +
+      '<summary>Ручная правка: тип дня, время, места, 2-я часть смены</summary>' +
+      '<div class="sch-form sch-manual-body">' +
       '<label>Тип дня<select id="schEditKind">' + optionsHtml([
         { value: "shift", label: "Смена" }, { value: "off", label: "Выходной (В)" },
         { value: "vacation", label: "Отпуск (ОТ)" }, { value: "sick", label: "Больничный (Б)" },
@@ -2374,6 +2399,7 @@
       '<label class="sch-save-route-check"><input type="checkbox" id="schEditSaveRoute" data-sch-save-route="1"> Сохранить изменения в справочник маршрутов</label>' +
       '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
       '<button type="button" class="btn primary small" data-sch-edit-save="1">Сохранить</button></div>' +
+      '</div></details>' +
       '</div></div></div>';
   }
   function openEditModal(date, pickerCat, draft) {
@@ -2668,7 +2694,8 @@
       '</div>' +
       '<div class="sch-content">' + content + '</div>' +
       (ui.status ? '<div class="sch-statusline">' + esc(ui.status) + '</div>' : '') +
-      renderModal();
+      renderModal() +
+      (ui.toast ? '<div class="sch-toast" role="status"><span>' + esc(ui.toast.text) + '</span><button type="button" class="sch-toast-btn" data-sch-toast-unlink="' + esc(ui.toast.unlinkDate) + '">Разделить</button></div>' : '')
   }
 
   function renderInto() {
@@ -2683,6 +2710,8 @@
 
   function dispatchClick(ev) {
     var t = ev.target;
+    var el;
+    if ((el = closestAttr(t, "data-sch-toast-unlink"))) { unlinkSplitNow(el.getAttribute("data-sch-toast-unlink")); return; }
     if (!t) return;
     if (t.getAttribute && t.getAttribute("data-sch-backdrop") === "1") {
       closeModal();
@@ -2742,6 +2771,16 @@
       var editDate = el.getAttribute("data-sch-edit");
       ui.modal = { type: "edit", date: editDate, isNew: false, picker: { cat: presetCategoryForDate(editDate), query: "" }, draft: {} };
       renderInto(); return;
+    }
+    if ((el = closestAttr(t, "data-sch-search-clear"))) {
+      if (ui.modal && ui.modal.type === "edit") {
+        if (!ui.modal.picker) ui.modal.picker = { cat: presetCategoryForDate(ui.modal.date), query: "" };
+        ui.modal.picker.query = "";
+        renderInto();
+        var searchInput = document.getElementById("schRouteSearch");
+        if (searchInput && searchInput.focus) searchInput.focus();
+      }
+      return;
     }
     if ((el = closestAttr(t, "data-sch-picker-cat"))) {
       captureEditDraft(t);
@@ -2840,19 +2879,38 @@
   function pickRouteIntoForm(code) {
     var m = ui.modal;
     if (!m || m.type !== "edit" || !code) return;
+    ui.toast = null;
     if (!m.picker) m.picker = { cat: presetCategoryForDate(m.date), query: "" };
     var cat = presetCategory(m.picker.cat);
     var route = null;
     (cat.routes || []).forEach(function (rt) { if (rt.code === code) route = rt; });
     if (!route) return;
-    m.draft = m.draft || {};
-    m.draft.kind = "shift";
-    m.draft.route = route.code;
-    m.draft.reportTime = route.start;
-    m.draft.reportPlace = route.startPlace;
-    m.draft.handoverTime = route.end;
-    m.draft.handoverPlace = route.endPlace;
-    renderInto();
+    var date = m.date;
+    var month = monthKeyOf(date);
+    var doc = getDoc(month);
+    var old = doc.days[date] || null;
+    var sh = normalizeShift({
+      id: old ? old.id : null, date: date, kind: "shift", route: route.code,
+      reportTime: route.start, handoverTime: route.end,
+      reportPlace: route.startPlace, handoverPlace: route.endPlace,
+      confirmed: old ? !!old.confirmed : false,
+      source: old ? "correction" : "manual",
+      imported: old ? !!old.imported : false, updatedAt: Date.now(),
+      splitGroupId: old ? (old.splitGroupId || "") : ""
+    }, date);
+    // Нажатие на маршрут сразу добавляет смену на выбранную дату.
+    // Если смена стыкуется с вечерней сменой прошлого дня, предлагаем связать разрывную.
+    var prevDate = addDaysKey(date, -1);
+    var prevDocSrc = pd.months[monthKeyOf(prevDate)];
+    var prevShift = prevDocSrc && prevDocSrc.days ? prevDocSrc.days[prevDate] : null;
+    var strictCand = prevShift ? splitMergeCandidate(prevShift, sh) : null;
+    var tailCand = (!strictCand && prevShift) ? tailMergeCandidate(prevShift, sh) : null;
+    if (strictCand || tailCand) {
+      // Связывание происходит автоматически, без большого модального окна.
+      mergeSplitNow(prevDate, date, sh, { allowTail: !strictCand });
+      return;
+    }
+    saveShiftNow(date, sh);
   }
   function dispatchInput(ev) {
     var t = ev.target;
@@ -2863,10 +2921,19 @@
       var root = document.getElementById("scheduleRoot");
       if (root && root.querySelectorAll) {
         var items = root.querySelectorAll(".sch-route-item");
+        var visible = 0;
         for (var i = 0; i < items.length; i++) {
           var hay = String(items[i].getAttribute("data-route-search") || "");
           var row = items[i].parentNode && items[i].parentNode.classList && items[i].parentNode.classList.contains("sch-route-row") ? items[i].parentNode : items[i];
-          row.style.display = (!q || hay.indexOf(q) >= 0) ? "" : "none";
+          var ok = !q || hay.indexOf(q) >= 0;
+          row.style.display = ok ? "" : "none";
+          if (ok) visible++;
+        }
+        var emptyEl = root.querySelector(".sch-route-empty");
+        if (emptyEl) emptyEl.hidden = visible > 0;
+        if (t.parentNode && t.parentNode.querySelector) {
+          var clr = t.parentNode.querySelector(".sch-search-clear");
+          if (clr) clr.hidden = !q;
         }
       }
     }
@@ -2946,10 +3013,13 @@
       modalSaveEdit: modalSaveEdit,
       mergeSplitNow: mergeSplitNow,
       renderRoutePicker: renderRoutePicker,
+      pickRouteIntoForm: pickRouteIntoForm,
+      dayCellHtml: dayCellHtml,
       renderEditModal: renderEditModal,
       unlinkSplitNow: unlinkSplitNow,
       __setModal: function (m) { ui.modal = m ? clone(m) : null; },
       __getModal: function () { return ui.modal ? clone(ui.modal) : null; },
+      __getToast: function () { return ui.toast ? clone(ui.toast) : null; },
       calcMonthSummary: calcMonthSummary,
       renderSelectedCard: renderSelectedCard,
       renderSummaryCards: renderSummaryCards,
