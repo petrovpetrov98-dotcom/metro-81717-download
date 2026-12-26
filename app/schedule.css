@@ -372,6 +372,8 @@
   font-size: 12px; font-weight: 700; font-family: inherit; cursor: pointer;
 }
 .ocr-verify:active { background: rgba(245,158,11,0.3); }
+.ocr-verify-red { border-color: rgba(248,113,113,0.75); background: rgba(239,68,68,0.16); color: #fecaca; }
+.ocr-verify-red:active { background: rgba(239,68,68,0.3); }
 .ocr-rec-foot .ocr-rec-block { flex: 1 1 100%; margin-right: 0; line-height: 1.4; }
 @media (max-width: 900px) {
   .ocr-rec-foot .ocr-rec-block { order: 2; }

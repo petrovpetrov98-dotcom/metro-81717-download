@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.33)
+   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.34)
    Android APK: нативный Google ML Kit Text Recognition (локально, офлайн).
    Браузер / iPhone: локальный Tesseract.js из www/ocr/ (без CDN).
    Плюс ручной импорт текста из буфера обмена.
@@ -466,6 +466,8 @@
       if (!r) return;
       var kind = r.kind || "shift";
       if (kind !== "shift") { counted++; return; }
+      var blankT = r.totalHours == null || !String(r.totalHours).trim() || /^[-—–]+$/.test(String(r.totalHours).trim());
+      if (r.totalOverride === true && blankT) { counted++; return; }
       var th = r.hasTotal ? parseHundredths(r.totalHours) : null;
       if (th == null) { missing++; return; }
       sum += th; counted++;
@@ -494,17 +496,25 @@
       if (invalid) { check.status = "invalid"; r.totalError = true; }
       else if (th != null && th !== 0) { check.status = "mismatch"; r.totalError = true; }
       else { check.status = "ok"; r.totalError = false; }
-      r.totalCheck = check;
-      return r.totalError;
+    } else {
+      var durMin = (timeToMin(r.reportTime) != null && timeToMin(r.handoverTime) != null) ? durationMinCross(r.reportTime, r.handoverTime) : null;
+      var computed = durMin != null ? minutesToHundredths(durMin) : null;
+      check.computed = computed; check.computedMin = durMin;
+      if (computed != null && th != null) check.delta = th - computed;
+      if (th == null) { check.status = invalid ? "invalid" : "missing"; r.totalError = true; }
+      else if (computed == null) { check.status = "incomplete"; r.totalError = true; }
+      else if (check.delta !== 0) { check.status = "mismatch"; r.totalError = true; }
+      else { check.status = "ok"; r.totalError = false; }
     }
-    var durMin = (timeToMin(r.reportTime) != null && timeToMin(r.handoverTime) != null) ? durationMinCross(r.reportTime, r.handoverTime) : null;
-    var computed = durMin != null ? minutesToHundredths(durMin) : null;
-    check.computed = computed; check.computedMin = durMin;
-    if (computed != null && th != null) check.delta = th - computed;
-    if (th == null) { check.status = invalid ? "invalid" : "missing"; r.totalError = true; }
-    else if (computed == null) { check.status = "incomplete"; r.totalError = true; }
-    else if (check.delta !== 0) { check.status = "mismatch"; r.totalError = true; }
-    else { check.status = "ok"; r.totalError = false; }
+    // Ручное подтверждение «✓ Верно»: значение валидного формата (или пустое/«-»)
+    // принимается без правки цифр; при ручной правке отметка сбрасывается.
+    var blankTotal = !totalText || /^[-—–]+$/.test(totalText);
+    if (r.totalOverride === true && (th != null || blankTotal)) {
+      if (th != null) { check.status = "verified"; r.totalError = false; }
+      else { check.status = "blank"; r.totalError = false; check.delta = null; }
+    } else if (r.totalOverride === true) {
+      r.totalOverride = false;
+    }
     r.totalCheck = check;
     return r.totalError;
   }
@@ -539,10 +549,13 @@
   function markFieldReviewed(r, field) {
     if (!r) return false;
     if (field === "totalHours") {
-      var n = normalizeTotalText(r.totalHours);
-      if (n === null) return false;
+      var rawT = String(r.totalHours == null ? "" : r.totalHours).trim();
+      var blankT = !rawT || /^[-—–]+$/.test(rawT);
+      var n = blankT ? "" : normalizeTotalText(rawT);
+      if (n === null) return false; // неверный формат часов — сначала исправить
       r.totalHours = n;
       r.totalSuspect = false;
+      r.totalOverride = true;
       if (r.hasTotal) r.totalError = evaluateTotal(r);
       return !r.totalError;
     }
@@ -558,8 +571,17 @@
   // Кнопка «Верно» показывается только для низкой уверенности (жёлтое поле),
   // но не для жёсткой ошибки распознавания/формата — её нужно исправлять.
   function fieldNeedsVerify(r, field) {
-    if (!r || !fieldSuspect(r, field)) return false;
-    if (field === "totalHours") return !r.totalError;
+    if (!r) return false;
+    if (field === "totalHours") {
+      if (!r.hasTotal) return false;
+      if (r.totalError == null) evaluateTotal(r);
+      if (!r.totalError) return r.totalSuspect === true;
+      // «Верно» доступно и при красном «Всего»: расхождение с (Оконч. − Начало)
+      // или пустая 5-я ячейка, если формат значения валидный (или пусто/«-»).
+      var rawT = String(r.totalHours == null ? "" : r.totalHours).trim();
+      return !rawT || /^[-—–]+$/.test(rawT) || parseHundredths(rawT) != null;
+    }
+    if (!fieldSuspect(r, field)) return false;
     return !(r.errors && isTrue(r.errors[field]));
   }
   function recordHasHardError(r) {
@@ -576,7 +598,11 @@
     if (recordHasErrors(r)) return "Сначала исправьте выделенные красным поля";
     if (r.hasTotal) {
       if (r.totalError == null) evaluateTotal(r);
-      if (r.totalError) return "Проверьте поле «Всего»: оно не сходится с расчётом (Оконч. − Начало)";
+      if (r.totalError) {
+        return fieldNeedsVerify(r, "totalHours")
+          ? "Проверьте поле «Всего»: оно не сходится с расчётом (Оконч. − Начало) — нажмите «Верно» или исправьте значение"
+          : "Проверьте поле «Всего»: оно не сходится с расчётом (Оконч. − Начало)";
+      }
     }
     for (var i = 0; i < ALL_REVIEW_FIELDS.length; i++) {
       if (fieldNeedsVerify(r, ALL_REVIEW_FIELDS[i])) return "Подтвердите жёлтые поля кнопкой «Верно» или исправьте значение";
@@ -614,6 +640,14 @@
     var profile = entry.structured;
     var cells = (entry.cells || []).map(function (c) { return c == null ? "" : String(c).trim(); });
     var meta = entry.meta || null;
+    // Если в таблице есть 5-я колонка «Всего» (по сетке), а в строке она пустая
+    // и обрезана — восстанавливаем пустую ячейку, а не сдвигаем колонки.
+    var metaCols = meta ? (Number(meta.colsTotal) || Number(meta.cols) || 0) : 0;
+    if (profile === "v4" && metaCols >= 5) {
+      profile = "v5";
+      cells = cells.slice(0, 5);
+      while (cells.length < 5) cells.push("");
+    }
     var raw = entry.raw || entry.text || cells.join(" | ");
     if (isHeaderRowText(raw) || parseStatementHeader(raw) || /(^|\s)[ВB][СC][ЕE][ГГ][ОO](?=\s|:|$)/i.test(raw) || /выписк|итого|подпис/i.test(raw)) return null;
     var dateInfo = parseDateCell(cells[0], ctx);
@@ -684,15 +718,17 @@
         errors.reportTime = true; errors.handoverTime = true;
         errors.reportPlace = true; errors.handoverPlace = true;
       } else if (profile === "legacy6") {
-        errors.reportTime = !reportTime || sp.bad.time || sp.bad.other || sp.bad.place;
+        // Красная ошибка — только пустое поле или неверный формат самого значения;
+        // соседний мусор в ячейке даёт жёлтую рамку (suspect), не блокировку.
+        errors.reportTime = !reportTime || sp.bad.time;
         errors.reportPlace = !reportPlace || place1Err;
-        errors.handoverTime = !handoverTime || ep.bad.time || ep.bad.other || ep.bad.place;
+        errors.handoverTime = !handoverTime || ep.bad.time;
         errors.handoverPlace = !handoverPlace || place2Err;
       } else {
-        errors.reportTime = !reportTime || sp.bad.time || sp.bad.other;
-        errors.reportPlace = !reportPlace || sp.bad.place || sp.bad.other;
-        errors.handoverTime = !handoverTime || ep.bad.time || ep.bad.other;
-        errors.handoverPlace = !handoverPlace || ep.bad.place || ep.bad.other;
+        errors.reportTime = !reportTime || sp.bad.time;
+        errors.reportPlace = !reportPlace || sp.bad.place;
+        errors.handoverTime = !handoverTime || ep.bad.time;
+        errors.handoverPlace = !handoverPlace || ep.bad.place;
       }
     }
     var low0 = cellLow(0, cells[0]), low1 = cellLow(1, routeCell);
@@ -700,10 +736,10 @@
     var suspect = {
       date: !dateKey || low0,
       route: kind === "shift" && (!route || low1),
-      reportTime: kind === "shift" && (!reportTime || sp.bad.time || low2),
-      handoverTime: kind === "shift" && (!handoverTime || ep.bad.time || low3),
-      reportPlace: kind === "shift" && (!reportPlace || sp.bad.place || low2),
-      handoverPlace: kind === "shift" && (!handoverPlace || ep.bad.place || low3)
+      reportTime: kind === "shift" && (!reportTime || sp.bad.time || sp.bad.other || low2),
+      handoverTime: kind === "shift" && (!handoverTime || ep.bad.time || ep.bad.other || low3),
+      reportPlace: kind === "shift" && (!reportPlace || sp.bad.place || sp.bad.other || low2),
+      handoverPlace: kind === "shift" && (!handoverPlace || ep.bad.place || ep.bad.other || low3)
     };
     var totalHours = "", totalRaw = "";
     if (hasTotal) {
@@ -990,6 +1026,7 @@
     if (dateError || !dateKey) errors.date = true;
     var slotVal = ["", ""], slotRaw = ["", ""], slotErr = [false, false];
     var badAsTime = [];
+    var timeGarbage = false, reportPlaceGarbage = false, handoverPlaceGarbage = false, routeGarbage = false;
     var reportPlace = "", handoverPlace = "", reportPlaceRaw = "", handoverPlaceRaw = "";
     var reportPlaceBad = false, handoverPlaceBad = false;
     if (kind === "shift") {
@@ -1046,9 +1083,9 @@
         handoverPlaceBad = !!(placeToks[1] && !placeToks[1].value);
         placeExtra = placeToks.length > 2;
       }
-      errors.route = !route || routeAmbiguous || extraRouteTokens.length > 0;
-      errors.reportPlace = !reportPlace || reportPlaceBad || placeExtra;
-      errors.handoverPlace = !handoverPlace || handoverPlaceBad || placeExtra;
+      errors.route = !route;
+      errors.reportPlace = !reportPlace || reportPlaceBad;
+      errors.handoverPlace = !handoverPlace || handoverPlaceBad;
 
       var seq = [];
       times.forEach(function (t) { seq.push({ pos: t.pos, value: t.value, raw: t.raw, bad: false }); });
@@ -1069,7 +1106,7 @@
       }
       if (!slotVal[0]) slotErr[0] = true;
       if (!slotVal[1]) slotErr[1] = true;
-      if (overflow) { slotErr[0] = true; slotErr[1] = true; }
+      timeGarbage = overflow;
       errors.reportTime = slotErr[0];
       errors.handoverTime = slotErr[1];
 
@@ -1079,17 +1116,17 @@
         if (placeToks.length < 2) placesRegion = true;
         else extraRegion = true;
       });
-      if (placesRegion) { errors.reportPlace = true; errors.handoverPlace = true; }
-      if (extraRegion) errors.route = true;
+      if (placesRegion) { reportPlaceGarbage = true; handoverPlaceGarbage = true; }
+      if (extraRegion) routeGarbage = true;
     }
 
     var suspect = {
       date: inferred || !dateKey || (fullDate ? lowConf(ctx.confMap, fullDate.raw) : (dayRaw ? lowConf(ctx.confMap, dayRaw) : true)),
-      route: kind === "shift" && (!route || lowConf(ctx.confMap, route)),
-      reportTime: kind === "shift" && (!slotVal[0] || lowConf(ctx.confMap, slotRaw[0])),
-      handoverTime: kind === "shift" && (!slotVal[1] || lowConf(ctx.confMap, slotRaw[1])),
-      reportPlace: kind === "shift" && (!reportPlace || (reportPlaceRaw ? lowConf(ctx.confMap, reportPlaceRaw) : false)),
-      handoverPlace: kind === "shift" && (!handoverPlace || (handoverPlaceRaw ? lowConf(ctx.confMap, handoverPlaceRaw) : false))
+      route: kind === "shift" && (!route || lowConf(ctx.confMap, route) || routeAmbiguous || extraRouteTokens.length > 0 || routeGarbage),
+      reportTime: kind === "shift" && (!slotVal[0] || lowConf(ctx.confMap, slotRaw[0]) || timeGarbage),
+      handoverTime: kind === "shift" && (!slotVal[1] || lowConf(ctx.confMap, slotRaw[1]) || timeGarbage),
+      reportPlace: kind === "shift" && (!reportPlace || (reportPlaceRaw ? lowConf(ctx.confMap, reportPlaceRaw) : false) || placeExtra || reportPlaceGarbage),
+      handoverPlace: kind === "shift" && (!handoverPlace || (handoverPlaceRaw ? lowConf(ctx.confMap, handoverPlaceRaw) : false) || placeExtra || handoverPlaceGarbage)
     };
     var rec = {
       id: uid("r" + (ctx.seq++) + "_"),
@@ -1223,9 +1260,14 @@
       r.totalHours = rawTotal;
       var normTotal = normalizeTotalText(rawTotal);
       if (normTotal !== null) r.totalHours = normTotal;
+      r.totalOverride = false; // ручная правка снимает подтверждение «Верно»
       evaluateTotal(r);
       if (!r.totalError) r.totalSuspect = false;
       return !fieldBlocked(r, "totalHours");
+    }
+    if ((field === "reportTime" || field === "handoverTime") && r.hasTotal) {
+      r.totalOverride = false;
+      evaluateTotal(r);
     }
     if (field === "route") {
       r.route = String(r.route || "").trim();
@@ -1888,7 +1930,7 @@
   // Возвращает [{x0, x1, center}] слева направо; при ненадёжном результате — [].
   function findVerticalSeparators(gray, w, h, opts) {
     if (!gray || !w || !h) return [];
-    var thr = (opts && opts.threshold) || 128;
+    var thr = (opts && opts.threshold) || 150;
     var frac = (opts && opts.minFrac) || 0.5;
     var top = -1, bottom = -1;
     for (var y = 0; y < h; y++) {
@@ -1996,6 +2038,13 @@
         var by0 = hg[g].y1 + 1, by1 = hg[g + 1].y0;
         if (by1 - by0 >= 6) bands.push({ y0: by0, y1: by1 });
       }
+      // Строки ниже последней горизонтальной линии (итог «ВСЕГО» и подпись)
+      var afterY = hg[hg.length - 1].y1 + 1;
+      if (afterY < h - 6) {
+        splitCellBands(work, w, h, xL, xR, afterY, h, { darkThreshold: thr, seps: seps }).forEach(function (b) {
+          bands.push({ y0: b.y0, y1: b.y1, bottom: true });
+        });
+      }
     } else {
       // Горизонтальных линий почти нет — ищем строки по тексту, не теряя
       // верхнюю часть листа (сканируем ниже верхней линии до конца).
@@ -2079,7 +2128,52 @@
         buf[yy * sw + xx] = Math.round(top2 + (bot2 - top2) * ty);
       }
     }
-    return { width: sw, height: sh, scale: scale, gray: buf };
+    return { width: sw, height: sh, scale: scale, gray: (!(opts && opts.enhance === false)) ? enhanceGrayBuffer(buf, sw, sh) : buf };
+  }
+  // Локальный контраст (выравнивание фона + мягкая растяжка) для маленького
+  // серого массива — применяется ТОЛЬКО внутри вырезанной ячейки перед OCR.
+  function enhanceGrayBuffer(srcGray, w, h) {
+    if (!srcGray || !w || !h) return srcGray;
+    var iw = w + 1, integral = new Float64Array(iw * (h + 1));
+    for (var y = 0; y < h; y++) {
+      var rowSum = 0, base = (y + 1) * iw, prev = y * iw;
+      for (var x = 0; x < w; x++) {
+        rowSum += srcGray[y * w + x];
+        integral[base + x + 1] = integral[prev + x + 1] + rowSum;
+      }
+    }
+    var r = Math.max(8, Math.round(Math.min(w, h) / 12));
+    var vals = new Uint8Array(w * h);
+    var hist = new Uint32Array(256);
+    for (var yy = 0; yy < h; yy++) {
+      var y0 = Math.max(0, yy - r), y1 = Math.min(h - 1, yy + r);
+      var rowOff = yy * w;
+      for (var xx = 0; xx < w; xx++) {
+        var x0 = Math.max(0, xx - r), x1 = Math.min(w - 1, xx + r);
+        var sum = integral[(y1 + 1) * iw + (x1 + 1)] - integral[y0 * iw + (x1 + 1)] - integral[(y1 + 1) * iw + x0] + integral[y0 * iw + x0];
+        var area = (y1 - y0 + 1) * (x1 - x0 + 1);
+        var diff = srcGray[rowOff + xx] - sum / area;
+        var v = 234 + diff * 1.85;
+        if (v < 8) v = 8; else if (v > 248) v = 248;
+        v = Math.round(v);
+        vals[rowOff + xx] = v;
+        hist[v]++;
+      }
+    }
+    var total = w * h, lo = 0, hi = 255, acc = 0;
+    for (var q1 = 0; q1 < 256; q1++) { acc += hist[q1]; if (acc >= total * 0.01) { lo = q1; break; } }
+    acc = 0;
+    for (var q2 = 255; q2 >= 0; q2--) { acc += hist[q2]; if (acc >= total * 0.01) { hi = q2; break; } }
+    if (hi - lo < 24) { lo = 0; hi = 255; }
+    var range = Math.max(1, hi - lo);
+    var out = new Uint8Array(w * h);
+    for (var k = 0; k < vals.length; k++) {
+      var t = (vals[k] - lo) / range;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      var smooth = t * t * (3 - 2 * t);
+      out[k] = Math.round(18 + 232 * (smooth * 0.55 + t * 0.45));
+    }
+    return out;
   }
   // Строки шапки и итогов не становятся сменами
   function isHeaderRowText(line) {
@@ -2090,32 +2184,40 @@
     if (/(^|\|)\s*(маршрут|начало|оконч|всего|итого)\s*(\||$)/i.test(t)) return true;
     return false;
   }
-  function loadGrayFromPreview(previewData) {
+  // Исходное фото (контрастный канал) для поиска сетки и кропов: мелкое
+  // увеличиваем так же, как makeProcessedBlob, чтобы размеры совпадали.
+  function loadGrayFromPreview(previewData, opts) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
       img.onload = function () {
         try {
           var w0 = img.naturalWidth || 1, h0 = img.naturalHeight || 1;
-          // Изображение уже подготовлено makeProcessedBlob (мелкое увеличено).
-          // Повторно не масштабируем: координаты сетки должны совпадать с
-          // координатами слов ML Kit на том же обработанном изображении.
-          var w = Math.max(1, w0), h = Math.max(1, h0);
+          var scale = 1;
+          if (opts && opts.scaleSmall && w0 < 1600 && w0 > 0) scale = Math.min(2, 1800 / w0);
+          var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
           var c = document.createElement("canvas");
           c.width = w; c.height = h;
           var ctx = c.getContext("2d");
+          ctx.imageSmoothingEnabled = true;
+          if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
           ctx.drawImage(img, 0, 0, w, h);
           var d = ctx.getImageData(0, 0, w, h).data;
+          var dataUrl = "";
+          try { dataUrl = c.toDataURL("image/jpeg", 0.9); } catch (e1) { dataUrl = previewData; }
           c.width = 0; c.height = 0;
           var gray = new Uint8Array(w * h);
           for (var i = 0, p = 0; i < d.length; i += 4, p++) {
             gray[p] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
           }
-          resolve({ gray: gray, w: w, h: h });
+          resolve({ gray: gray, w: w, h: h, dataUrl: dataUrl });
         } catch (e) { reject(e); }
       };
       img.onerror = function () { reject(new Error("Не удалось обработать фото")); };
       img.src = previewData;
     });
+  }
+  function loadOriginalSource(previewData) {
+    return loadGrayFromPreview(previewData, { scaleSmall: true });
   }
   function stripToCanvas(st) {
     var sc = document.createElement("canvas");
@@ -2132,17 +2234,20 @@
   }
   // Готовит задание для Tesseract: сначала сетка ячеек, при ненадёжных
   // разделителях — безопасный fallback на построчное чтение со стиранием линий.
-  function buildTableJobFromData(previewData) {
-    return loadGrayFromPreview(previewData).then(function (src) {
-      var grid = buildTableCells(src.gray, src.w, src.h);
-      if (grid.ok) return { mode: "cells", grid: grid, gray: src.gray, w: src.w, h: src.h };
-      var strips = buildRowStrips(src.gray, src.w, src.h);
-      var out = [];
-      strips.forEach(function (st) {
-        out.push({ canvas: stripToCanvas(st), y0: st.y0, y1: st.y1, scale: st.scale, width: st.width, height: st.height });
-      });
-      return { mode: "strips", strips: out };
+  function buildTableJobFromSource(src, opts) {
+    var grid = buildTableCells(src.gray, src.w, src.h);
+    if (grid.ok) return { mode: "cells", grid: grid, gray: src.gray, w: src.w, h: src.h };
+    if (opts && opts.canvas === false) return { mode: "strips", strips: [] };
+    var strips = buildRowStrips(src.gray, src.w, src.h);
+    var out = [];
+    strips.forEach(function (st) {
+      var enh = enhanceGrayBuffer(st.gray, st.width, st.height);
+      out.push({ canvas: stripToCanvas({ width: st.width, height: st.height, gray: enh }), y0: st.y0, y1: st.y1, scale: st.scale, width: st.width, height: st.height });
     });
+    return { mode: "strips", strips: out };
+  }
+  function buildTableJobFromData(previewData, opts) {
+    return loadGrayFromPreview(previewData).then(function (src) { return buildTableJobFromSource(src, opts); });
   }
   function ocrStripCanvas(w, st) {
     return new Promise(function (resolve) {
@@ -2177,7 +2282,7 @@
       if (lastCol < 0) lastCol = 0;
       var nCols = grid.columns ? grid.columns.length : (rowResults[0] ? rowResults[0].cells.length : 0);
       nCols = Math.min(Math.max(1, lastCol + 1), Math.max(1, nCols));
-      var lines = [], structured = [], words = [];
+          var lines = [], structured = [], words = [];
       rowResults.forEach(function (rr) {
         var cellsTxt = [], metas = [], hasText = false;
         for (var i = 0; i < nCols; i++) {
@@ -2203,7 +2308,7 @@
         if (!hasText) return;
         var line = cellsTxt.join(" | ");
         lines.push(line);
-        structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: gw, h: gh } } });
+        structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: gw, h: gh }, colsTotal: grid.columns ? grid.columns.length : nCols } });
       });
       return { engine: "tesseract", res: { text: lines.join("\n"), words: words }, structured: structured };
     }
@@ -2368,7 +2473,7 @@
       if (!hasText) return;
       var line = cellsTxt.join(" | ");
       lines.push(line);
-      structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: jw, h: jh } } });
+      structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: jw, h: jh }, colsTotal: grid.columns ? grid.columns.length : nCols } });
     });
     if (!structured.length) return null;
     return { text: lines.join("\n"), structured: structured, words: wordsOut };
@@ -2573,79 +2678,79 @@
     terminateWorker(); // ML Kit и Tesseract никогда не запускаются одновременно
     render();
     bumpWatchdog();
-    makeProcessedBlob(state.previewData).then(function (blob) {
+    // Сетка строк/столбцов и кропы — по ИСХОДНОМУ фото (контрастный канал
+    // previewData): выравнивание фона съедает тонкие серые линии сетки.
+    // Локальный контраст применяется только внутри вырезанной ячейки перед OCR.
+    loadOriginalSource(state.previewData).then(function (src) {
       if (runId !== state.runId) return null;
       bumpWatchdog();
-      // Обработанное изображение — единый источник для OCR (ML Kit / Tesseract),
-      // для нарезки ячеек и для кропов рядом с полями.
-      return blobToDataURL(blob).then(function (dataUrl) {
-        if (runId !== state.runId) return null;
-        state.cropSourceData = dataUrl;
-        if (native) {
-          state.progress = "Распознавание текста (ML Kit, офлайн)…"; state.progressPct = 35; updateProgressDom();
-          // Та же сетка ячеек, что и для Tesseract; при неуверенных разделителях
-          // job не нужен — останется обычный текст ML Kit.
-          var gridPromise = buildTableJobFromData(dataUrl).catch(function () { return null; });
-          return Promise.all([native.recognize({ image: dataUrl }), gridPromise]).then(function (arr) {
-            return { engine: "mlkit", res: arr[0] || {}, job: arr[1] || null };
+      state.cropSourceData = src.dataUrl || "";
+      var job = buildTableJobFromSource(src, { canvas: !native });
+      if (native) {
+        state.progress = "Распознавание текста (ML Kit, офлайн)…"; state.progressPct = 35; updateProgressDom();
+        return makeProcessedBlob(state.previewData).then(blobToDataURL).then(function (dataUrl) {
+          if (runId !== state.runId) return null;
+          return native.recognize({ image: dataUrl }).then(function (res) {
+            return { engine: "mlkit", res: res || {}, job: job };
           });
-        }
-        state.ocrUrl = URL.createObjectURL(blob);
-        state.progress = "Распознавание таблицы по ячейкам (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
-        return buildTableJobFromData(dataUrl).then(function (job) {
-          if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
-          bumpWatchdog();
-          return getWorker().then(function (w) {
-            if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
+        });
+      }
+      state.progress = "Распознавание таблицы по ячейкам (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
+      return getWorker().then(function (w) {
+        if (runId !== state.runId) { if (job.mode === "strips") releaseStrips(job.strips); return null; }
+        bumpWatchdog();
+        var hasStrips = job && job.mode === "strips" && job.strips.length > 0;
+        if (!job || (job.mode === "strips" && !hasStrips)) {
+          // Таблица не найдена — читаем лист целиком через мягкую подготовку
+          releaseStrips(job && job.strips);
+          return makeProcessedBlob(state.previewData).then(function (blob) {
+            if (runId !== state.runId) return null;
+            state.ocrUrl = URL.createObjectURL(blob);
             bumpWatchdog();
-            var hasStrips = job && job.mode === "strips" && job.strips.length > 0;
-            if (!job || (job.mode === "strips" && !hasStrips)) {
-              // Таблица не найдена — читаем лист целиком, как раньше
-              var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
-              return Promise.resolve(setPage).then(function () {
-                return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
-              }).then(function (res) {
-                return { engine: "tesseract", res: (res && res.data) || {} };
-              });
-            }
-            // PSM 7: одиночная строка/ячейка текста; читаем строго по одной
-            var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
-            return Promise.resolve(setP).then(function () {
-              if (job.mode === "cells") {
-                state.deskewAngle = Number(job.grid && job.grid.deskewAngle) || 0;
-                return recognizeCellGrid(w, job, runId);
-              }
-              var strips = job.strips;
-              var lines = [], words = [], idx = 0;
-              function nextStrip() {
-                if (idx >= strips.length) {
-                  releaseStrips(strips);
-                  return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
-                }
-                if (runId !== state.runId) { releaseStrips(strips); return Promise.resolve(null); }
-                var st = strips[idx];
-                var runIdx = idx;
-                idx++;
-                state.progress = "Распознавание строки " + idx + " из " + strips.length + "…";
-                state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
-                updateProgressDom();
-                bumpWatchdog();
-                return ocrStripCanvas(w, st).then(function (res) {
-                  strips[runIdx] = null;
-                  var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
-                  if (t && !isHeaderRowText(t)) lines.push(t);
-                  if (res && res.data && res.data.words) {
-                    (res.data.words || []).forEach(function (wd) {
-                      if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
-                    });
-                  }
-                  bumpWatchdog();
-                  return nextStrip();
-                });
-              }
-              return nextStrip();
+            var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
+            return Promise.resolve(setPage).then(function () {
+              return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
+            }).then(function (res) {
+              return { engine: "tesseract", res: (res && res.data) || {} };
             });
           });
+        }
+        // PSM 7: одиночная строка/ячейка текста; читаем строго по одной
+        var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
+        return Promise.resolve(setP).then(function () {
+          if (job.mode === "cells") {
+            state.deskewAngle = Number(job.grid && job.grid.deskewAngle) || 0;
+            return recognizeCellGrid(w, job, runId);
+          }
+          var strips = job.strips;
+          var lines = [], words = [], idx = 0;
+          function nextStrip() {
+            if (idx >= strips.length) {
+              releaseStrips(strips);
+              return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
+            }
+            if (runId !== state.runId) { releaseStrips(strips); return Promise.resolve(null); }
+            var st = strips[idx];
+            var runIdx = idx;
+            idx++;
+            state.progress = "Распознавание строки " + idx + " из " + strips.length + "…";
+            state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
+            updateProgressDom();
+            bumpWatchdog();
+            return ocrStripCanvas(w, st).then(function (res) {
+              strips[runIdx] = null;
+              var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
+              if (t && !isHeaderRowText(t)) lines.push(t);
+              if (res && res.data && res.data.words) {
+                (res.data.words || []).forEach(function (wd) {
+                  if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
+                });
+              }
+              bumpWatchdog();
+              return nextStrip();
+            });
+          }
+          return nextStrip();
         });
       });
     }).then(function (out) {
@@ -3048,13 +3153,14 @@
   }
   function verifyButtonHtml(r, field) {
     if (!fieldNeedsVerify(r, field)) return "";
-    return '<button type="button" class="ocr-verify" data-ocr-verify="' + field + '" data-id="' + esc(r.id) + '" title="Отметить, что значение сверено с фото или выпиской">✓ Верно</button>';
+    var hard = field === "totalHours" ? (r.totalError === true) : !!(r.errors && isTrue(r.errors[field]));
+    return '<button type="button" class="ocr-verify' + (hard ? " ocr-verify-red" : "") + '" data-ocr-verify="' + field + '" data-id="' + esc(r.id) + '" title="Отметить, что значение сверено с фото или выпиской">✓ Верно</button>';
   }
   function totalCheckClass(r) {
     if (!r || !r.hasTotal) return " is-empty";
     if (r.totalError == null || !r.totalCheck) evaluateTotal(r);
     var st = r.totalCheck ? r.totalCheck.status : "";
-    if (st === "ok") return " ok";
+    if (st === "ok" || st === "verified" || st === "blank") return " ok";
     if (st === "mismatch" || st === "invalid") return " bad";
     return " warn";
   }
@@ -3067,7 +3173,15 @@
     var kind = r.kind || "shift";
     var stated = r.totalHours == null ? "" : String(r.totalHours).trim();
     var html = "";
-    if (kind !== "shift") {
+    if (ck.status === "verified" || ck.status === "blank") {
+      if (ck.status === "blank") {
+        html = '<span class="ocr-ok-mark">✓</span> «Всего» подтверждено вручную пустым (в выписке значение не указано).';
+      } else {
+        var compV = ck.computed != null ? fmtHundredths(ck.computed) : "";
+        html = '<span class="ocr-ok-mark">✓</span> «Всего» = ' + esc(stated) + ' ч подтверждено вручную' +
+          (compV ? ' (расчёт (Оконч. − Начало) = ' + compV + ' ч)' : '') + '.';
+      }
+    } else if (kind !== "shift") {
       if (ck.status === "ok") html = '<span class="ocr-ok-mark">✓</span> «' + esc(kindLabel(kind)) + '»: часы не начисляются, «Всего» ' + esc(stated || "0,00") + ' — верно.';
       else if (ck.status === "invalid") html = '<span class="ocr-bad-mark">≠</span> «Всего» заполнено не по формату часов (пример: 0,00 или «-»).';
       else html = '<span class="ocr-bad-mark">≠</span> «' + esc(kindLabel(kind)) + '»: указано «Всего» ' + esc(stated || "—") + ', а должно быть 0,00 или «-». Исправьте вручную.';
@@ -3713,6 +3827,8 @@
     buildRowStrips: buildRowStrips,
     findVerticalSeparators: findVerticalSeparators,
     buildTableCells: buildTableCells,
+    enhanceGrayBuffer: enhanceGrayBuffer,
+    buildTableJobFromSource: buildTableJobFromSource,
     detectDeskewAngle: detectDeskewAngle,
     rotateGray: rotateGray,
     rotatePoint: rotatePoint,
