@@ -13,11 +13,11 @@
   };
 
   var state = {
-    version: "v2.0.34",
+    version: "v2.0.35",
     winVersion: "v2.0.25",
     apkUrl: FALLBACK.apk,
     exeUrl: FALLBACK.exe,
-    apkSize: "168 МБ",
+    apkSize: "124 МБ",
     exeSize: "149 МБ"
   };
 
