@@ -388,7 +388,7 @@
     if (opts.backupReason) {
       backupDoc = {
         id: uid("b"), ts: Date.now(), profileId: pid, reason: opts.backupReason,
-        snapshot: { months: clone(pd.months), journal: clone(pd.journal) }
+        snapshot: { months: clone(pd.months), journal: clone(pd.journal), routePresets: routeStoreSnapshot() }
       };
     }
     var ops = { put: [], del: [] };
@@ -615,9 +615,22 @@
     return !isHoliday(y, m, d);
   }
   /* ------------------------------------------- выбор смен по календарю */
+  function routesApi() {
+    var rp = window.MetroModules && window.MetroModules.routePresets;
+    return rp && typeof rp.getCategories === "function" ? rp : null;
+  }
+  function routeStoreSnapshot() {
+    var rp = routesApi();
+    return rp ? rp.exportStore() : null;
+  }
+  function routeStoreRestore(snap) {
+    var rp = routesApi();
+    if (rp && snap) rp.importStore(snap);
+  }
   function presetCategories() {
     var rp = window.MetroModules && window.MetroModules.routePresets;
-    return (rp && rp.categories) || [];
+    if (!rp) return [];
+    return (typeof rp.getCategories === "function" ? rp.getCategories() : rp.categories) || [];
   }
   function presetCategory(id) {
     var list = presetCategories();
@@ -1276,6 +1289,25 @@
       splitGroupId: old ? (old.splitGroupId || "") : ""
     }, date);
     // Если смена стыкуется с вечерней сменой предыдущего дня — предлагаем объединить в разрывную
+    // Опция формы: сохранить изменённые маршрут/время/места в личный справочник.
+    var saveRouteChk = document.getElementById("schEditSaveRoute");
+    if (saveRouteChk && saveRouteChk.checked && kind === "shift" && String(route || "").trim()) {
+      var rap = routesApi();
+      if (rap) {
+        var rcat = (m.picker && m.picker.cat) || presetCategoryForDate(date);
+        var rcode = String(route).trim();
+        var existsInCat = false;
+        (presetCategory(rcat).routes || []).forEach(function (r0) { if (r0.code === rcode) existsInCat = true; });
+        if (existsInCat) {
+          var rres = rap.updateRoute(rcat, rcode, { start: rt, startPlace: rp, end: ht, endPlace: hp });
+          if (rres && rres.ok) {
+            ui.status = rres.modified ? "Маршрут сохранён в личном справочнике" : "Изменение маршрута сохранено";
+          } else if (rres && rres.error) {
+            notify(rres.error, true);
+          }
+        }
+      }
+    }
     if (kind === "shift") {
       var prevDate = addDaysKey(date, -1);
       var prevDocSrc = pd.months[monthKeyOf(prevDate)];
@@ -1585,6 +1617,7 @@
       version: 1,
       exportedAt: new Date().toISOString(),
       profileId: ui.profileId,
+      routePresets: routeStoreSnapshot(),
       months: clone(pd.months)
     };
     downloadFile("metro81717-grafik-" + todayKey() + ".json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
@@ -1658,6 +1691,7 @@
     try { imported = validateImport(obj); }
     catch (e) { notify("Проверка целостности не пройдена: " + e.message, true); return; }
     if (!window.confirm("Импорт заменит графики и журнал текущего профиля. Продолжить?")) return;
+    var pendingRouteStore = obj.routePresets || null;
     var now = Date.now();
     var docs = {};
     Object.keys(imported).forEach(function (m) {
@@ -1681,6 +1715,7 @@
       backupReason: "Перед импортом JSON"
     }).then(function (ok) {
       if (ok) {
+        if (pendingRouteStore) routeStoreRestore(pendingRouteStore);
         ui.status = "Импорт выполнен";
         renderInto();
         notify(ui.status, false);
@@ -1761,6 +1796,7 @@
     var snap = b.snapshot;
     var months = clone(snap.months || {});
     sanitizeSplitLinks(months);
+    if (snap.routePresets) routeStoreRestore(snap.routePresets);
     var journal = snap.journal || [];
     var ops = { put: [], del: [] };
     Object.keys(pd.months).forEach(function (m) { ops.del.push({ store: "schedules", key: monthKeyId(ui.profileId, m) }); });
@@ -2261,17 +2297,23 @@
     }
     var items = (cat.routes || []).filter(matches).map(function (route) {
       var t = tailByCode[route.code];
-      return '<button type="button" class="sch-route-item' + (t ? " is-tail" : "") +
+      return '<div class="sch-route-row">' +
+        '<button type="button" class="sch-route-item' + (t ? " is-tail" : "") + (route.custom ? " is-custom" : "") +
         '" data-sch-route-pick="' + esc(route.code) + '" data-route-search="' + esc([route.code, route.start, route.startPlace, route.end, route.endPlace, route.note].join(" ").toLowerCase()) + '">' +
         '<span class="sch-route-code">' + esc(route.code) + '</span>' +
         '<span class="sch-route-time">' + esc(route.start + " " + route.startPlace + " → " + route.end + " " + route.endPlace) + '</span>' +
         (t ? '<span class="sch-route-tail-badge">хвост +' + esc(fmtText(t.gapMin)) + '</span>' : '') +
         (route.note ? '<span class="sch-route-note">' + esc(route.note) + '</span>' : '') +
-        '</button>';
+        (route.modified ? '<span class="sch-route-badge modified">изм.</span>' : (route.custom ? '<span class="sch-route-badge custom">личный</span>' : '')) +
+        '</button>' +
+        '<button type="button" class="sch-route-edit" data-sch-route-edit="' + esc(route.code) + '" title="Изменить маршрут" aria-label="Изменить маршрут">✎</button>' +
+        (route.modified ? '<button type="button" class="sch-route-reset" data-sch-route-reset="' + esc(route.code) + '" title="Вернуть заводское значение">↺ Сбросить к заводскому</button>' : '') +
+        '</div>';
     }).join("");
     if (!items) items = '<div class="sch-empty-inline">Маршруты не найдены</div>';
     return '<div class="sch-picker">' +
-      '<div class="sch-picker-head"><b>Выбор смен · ' + esc(cat.label + " — " + cat.title) + '</b></div>' +
+      '<div class="sch-picker-head"><b>Выбор смен · ' + esc(cat.label + " — " + cat.title) + '</b>' +
+        '<button type="button" class="btn ghost small sch-route-add" data-sch-add-route="1">+ Добавить свою смену</button></div>' +
       '<div class="sch-picker-tabs">' + tabs + '</div>' +
       '<input id="schRouteSearch" class="sch-route-search" type="search" placeholder="Поиск: маршрут, время, место…" value="' + esc(picker.query || "") + '" autocomplete="off">' +
       tailBanner +
@@ -2329,9 +2371,85 @@
         '<p class="sch-hint">Пример разрывной смены с ночным отстоем: 1-я часть 15:32–23:42, 2-я часть 04:29–08:15. Ночной перерыв между частями в рабочее время не входит. Отдых 12:00 считается только от конца 2-й части.</p>' +
       '</div>' +
       '<p class="sch-hint">Если время сдачи раньше времени явки, смена считается переходящей через 00:00. Отметки В/ОТ/Б не дают отработанных часов и уменьшают норму месяца только в рабочие дни.</p>' +
+      '<label class="sch-save-route-check"><input type="checkbox" id="schEditSaveRoute" data-sch-save-route="1"> Сохранить изменения в справочник маршрутов</label>' +
       '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
       '<button type="button" class="btn primary small" data-sch-edit-save="1">Сохранить</button></div>' +
       '</div></div></div>';
+  }
+  function openEditModal(date, pickerCat, draft) {
+    var catId = pickerCat || presetCategoryForDate(date);
+    ui.modal = {
+      type: "edit", date: date, isNew: !getDayShift(date),
+      picker: { cat: catId, query: "" }, draft: draft || {}
+    };
+    renderInto();
+  }
+  function openRouteEditModal(cat, code, isNew) {
+    var m = ui.modal;
+    if (!m || m.type !== "edit") return;
+    ui.modal = {
+      type: "route-edit", date: m.date, cat: cat || (m.picker && m.picker.cat) || presetCategoryForDate(m.date),
+      code: code || "", isNew: !!isNew, picker: m.picker || null, editDraft: m.draft || {}, error: ""
+    };
+    renderInto();
+  }
+  function closeModal() {
+    var m = ui.modal;
+    if (m && m.type === "route-edit" && m.date) {
+      openEditModal(m.date, m.cat, m.editDraft || {});
+      return;
+    }
+    ui.modal = null;
+    renderInto();
+  }
+  function renderRouteEditModal() {
+    var m = ui.modal;
+    var cat = presetCategory(m.cat);
+    var route = null;
+    if (!m.isNew) {
+      (cat.routes || []).forEach(function (r) { if (r.code === m.code) route = r; });
+    }
+    var r = route || { code: "", start: "", startPlace: "", end: "", endPlace: "", note: "" };
+    var catOptions = presetCategories().map(function (c) {
+      return { value: c.id, label: c.label + " — " + c.title };
+    });
+    return '<div class="sch-modal-backdrop" data-sch-backdrop="1"><div class="sch-modal" role="dialog" aria-modal="true">' +
+      '<div class="sch-modal-head"><h3>' + (m.isNew ? "Своя смена" : "Маршрут " + esc(m.code)) + ' · ' + esc(cat.label) + '</h3>' +
+      '<button type="button" class="btn ghost small" data-sch-modal-close="1">✕</button></div>' +
+      '<div class="sch-form">' +
+      (m.error ? '<div class="sch-error">' + esc(m.error) + '</div>' : '') +
+      '<label>Категория<select id="schRouteCat"' + (m.isNew ? '' : ' disabled') + '>' + optionsHtml(catOptions, m.cat) + '</select></label>' +
+      '<label>Код маршрута<input id="schRouteCode" type="text" maxlength="24" placeholder="Например: 1-1" value="' + esc(r.code) + '"' + (m.isNew ? '' : ' readonly') + '></label>' +
+      '<div class="sch-form-row"><label>Время явки<input id="schRouteStart" type="time" value="' + esc(r.start) + '"></label>' +
+      '<label>Место явки<select id="schRouteStartPlace">' + optionsHtml(placesList(), r.startPlace) + '</select></label></div>' +
+      '<div class="sch-form-row"><label>Время сдачи<input id="schRouteEnd" type="time" value="' + esc(r.end) + '"></label>' +
+      '<label>Место сдачи<select id="schRouteEndPlace">' + optionsHtml(placesList(), r.endPlace) + '</select></label></div>' +
+      '<label>Примечание (необязательно)<input id="schRouteNote" type="text" maxlength="80" value="' + esc(r.note || "") + '"></label>' +
+      (route && route.modified ? '<button type="button" class="btn ghost small" data-sch-route-reset-inline="1">↺ Сбросить к заводскому</button>' : '') +
+      '<p class="sch-hint">' + (m.isNew ? 'Маршрут сохранится в личном справочнике на этом устройстве и попадёт в резервные копии.' : 'Изменение базового маршрута хранится в личном справочнике; заводской список не меняется.') + '</p>' +
+      '<div class="sch-modal-actions"><button type="button" class="btn ghost small" data-sch-modal-close="1">Отмена</button>' +
+      '<button type="button" class="btn primary small" data-sch-route-save="1">Сохранить</button></div>' +
+      '</div></div></div>';
+  }
+  function saveRouteModal() {
+    var m = ui.modal;
+    if (!m || m.type !== "route-edit") return;
+    var rap = routesApi();
+    if (!rap) return;
+    var code = m.isNew ? qval("schRouteCode").trim() : m.code;
+    var catId = m.isNew ? (qval("schRouteCat") || m.cat) : m.cat;
+    var data = {
+      code: code, start: qval("schRouteStart"), startPlace: qval("schRouteStartPlace"),
+      end: qval("schRouteEnd"), endPlace: qval("schRouteEndPlace"), note: qval("schRouteNote")
+    };
+    var res = m.isNew ? rap.addCustomRoute(catId, data) : rap.updateRoute(catId, code, data);
+    if (!res || !res.ok) {
+      m.error = (res && res.error) || "Не удалось сохранить маршрут";
+      renderInto();
+      return;
+    }
+    ui.status = m.isNew ? "Личный маршрут добавлен" : "Маршрут сохранён в личном справочнике";
+    openEditModal(m.date, catId, m.editDraft || {});
   }
   function renderMergeSplitModal() {
     var m = ui.modal;
@@ -2519,6 +2637,7 @@
     var m = ui.modal;
     if (!m) return "";
     if (m.type === "edit") return renderEditModal();
+    if (m.type === "route-edit") return renderRouteEditModal();
     if (m.type === "merge-split") return renderMergeSplitModal();
     if (m.type === "period") return renderPeriodModal();
     if (m.type === "swap") return renderSwapModal();
@@ -2566,12 +2685,42 @@
     var t = ev.target;
     if (!t) return;
     if (t.getAttribute && t.getAttribute("data-sch-backdrop") === "1") {
-      ui.modal = null;
-      renderInto();
+      closeModal();
       return;
     }
     var el;
-    if ((el = closestAttr(t, "data-sch-modal-close"))) { ui.modal = null; renderInto(); return; }
+    if ((el = closestAttr(t, "data-sch-modal-close"))) { closeModal(); return; }
+    if ((el = closestAttr(t, "data-sch-add-route"))) {
+      if (ui.modal && ui.modal.type === "edit") {
+        openRouteEditModal((ui.modal.picker && ui.modal.picker.cat) || presetCategoryForDate(ui.modal.date), null, true);
+      }
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-route-edit"))) {
+      if (ui.modal && ui.modal.type === "edit") {
+        openRouteEditModal((ui.modal.picker && ui.modal.picker.cat) || presetCategoryForDate(ui.modal.date), el.getAttribute("data-sch-route-edit"), false);
+      }
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-route-reset"))) {
+      var rrap = routesApi();
+      if (rrap && ui.modal && ui.modal.picker) {
+        rrap.resetRoute(ui.modal.picker.cat || presetCategoryForDate(ui.modal.date), el.getAttribute("data-sch-route-reset"));
+        ui.status = "Маршрут сброшен к заводскому значению";
+        renderInto();
+      }
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-route-reset-inline"))) {
+      var rrap2 = routesApi();
+      if (rrap2 && ui.modal && ui.modal.type === "route-edit") {
+        rrap2.resetRoute(ui.modal.cat, ui.modal.code);
+        ui.status = "Маршрут сброшен к заводскому значению";
+        closeModal();
+      }
+      return;
+    }
+    if ((el = closestAttr(t, "data-sch-route-save"))) { saveRouteModal(); return; }
     if ((el = closestAttr(t, "data-sch-subtab"))) { ui.sub = el.getAttribute("data-sch-subtab"); saveUISettings(); renderInto(); return; }
     if ((el = closestAttr(t, "data-sch-month-nav"))) {
       var nav = el.getAttribute("data-sch-month-nav");
@@ -2716,7 +2865,8 @@
         var items = root.querySelectorAll(".sch-route-item");
         for (var i = 0; i < items.length; i++) {
           var hay = String(items[i].getAttribute("data-route-search") || "");
-          items[i].style.display = (!q || hay.indexOf(q) >= 0) ? "" : "none";
+          var row = items[i].parentNode && items[i].parentNode.classList && items[i].parentNode.classList.contains("sch-route-row") ? items[i].parentNode : items[i];
+          row.style.display = (!q || hay.indexOf(q) >= 0) ? "" : "none";
         }
       }
     }
@@ -2796,6 +2946,7 @@
       modalSaveEdit: modalSaveEdit,
       mergeSplitNow: mergeSplitNow,
       renderRoutePicker: renderRoutePicker,
+      renderEditModal: renderEditModal,
       unlinkSplitNow: unlinkSplitNow,
       __setModal: function (m) { ui.modal = m ? clone(m) : null; },
       __getModal: function () { return ui.modal ? clone(ui.modal) : null; },
