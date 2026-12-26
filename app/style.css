@@ -83,6 +83,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .app-shell {
   height: 100vh;
+  height: -webkit-fill-available;
   height: 100dvh;
   display: grid;
   grid-template-rows: 62px 38px auto minmax(0, 1fr) 26px;

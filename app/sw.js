@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  var VERSION = "2.0.38-ios";
+  var VERSION = "2.0.39-ios";
   var CORE_CACHE = "metro81717-core-" + VERSION;
   var DATA_CACHE = "metro81717-data-" + VERSION;
   var IMAGE_CACHE = "metro81717-img-" + VERSION;

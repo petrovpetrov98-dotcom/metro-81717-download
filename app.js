@@ -13,7 +13,7 @@
   };
 
   var state = {
-    version: "v2.0.38",
+    version: "v2.0.39",
     winVersion: "v2.0.25",
     apkUrl: FALLBACK.apk,
     exeUrl: FALLBACK.exe,
