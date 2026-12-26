@@ -277,20 +277,3 @@
   #mainnav .nav-btn span { letter-spacing: -0.2px; }
 }
 
-/* Компактное уведомление о связывании разрывной смены */
-.sch-toast {
-  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
-  z-index: 10060; max-width: min(92vw, 560px);
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: 12px;
-  background: rgba(15,23,42,0.96); border: 1px solid rgba(45,212,191,0.35);
-  box-shadow: 0 16px 40px rgba(0,0,0,0.45); color: #e2e8f0;
-  font-size: 13px; line-height: 1.35;
-}
-.sch-toast span { flex: 1 1 auto; min-width: 0; }
-.sch-toast-btn {
-  min-height: 34px; padding: 0 12px; border-radius: 8px;
-  border: 1px solid rgba(245,158,11,0.45); background: rgba(245,158,11,0.14);
-  color: #fde68a; font-size: 12px; font-weight: 700; font-family: inherit; cursor: pointer;
-}
-.sch-toast-btn:active { background: rgba(245,158,11,0.24); }

@@ -34,7 +34,6 @@
   var renderPending = false;
 
   var ui = {
-    toast: null,
     profileId: BASE_PROFILE,
     month: "",
     sub: "calendar",
@@ -1187,10 +1186,6 @@
         ui.modal = null;
         ui.selectedDate = prevDate;
         ui.status = "Смены связаны в разрывную (обе даты сохранены)";
-        ui.toast = {
-          text: "Связана разрывная смена (" + fmtDayMonth(prevDate) + " + " + fmtDayMonth(nextDate) + ")",
-          unlinkDate: nextDate
-        };
         renderInto();
         notify(ui.status, false);
       }
@@ -1229,7 +1224,6 @@
     };
   }
   function unlinkSplitNow(date) {
-    ui.toast = null;
     var res = unlinkSplitPure(pd.months, date);
     if (!res.ok) { notify(res.error || "Не удалось разделить связь", true); return; }
     commitAction({
@@ -1262,7 +1256,6 @@
   function modalSaveEdit() {
     var m = ui.modal;
     if (!m || m.type !== "edit") return;
-    ui.toast = null;
     var date = m.date;
     var kind = qval("schEditKind") || "shift";
     var route = qval("schEditRoute");
@@ -1366,7 +1359,6 @@
   }
 
   function saveShiftNow(date, sh) {
-    ui.toast = null;
     var month = monthKeyOf(date);
     var doc = getDoc(month);
     var old = doc.days[date] || null;
@@ -2694,8 +2686,7 @@
       '</div>' +
       '<div class="sch-content">' + content + '</div>' +
       (ui.status ? '<div class="sch-statusline">' + esc(ui.status) + '</div>' : '') +
-      renderModal() +
-      (ui.toast ? '<div class="sch-toast" role="status"><span>' + esc(ui.toast.text) + '</span><button type="button" class="sch-toast-btn" data-sch-toast-unlink="' + esc(ui.toast.unlinkDate) + '">Разделить</button></div>' : '')
+      renderModal();
   }
 
   function renderInto() {
@@ -2711,7 +2702,6 @@
   function dispatchClick(ev) {
     var t = ev.target;
     var el;
-    if ((el = closestAttr(t, "data-sch-toast-unlink"))) { unlinkSplitNow(el.getAttribute("data-sch-toast-unlink")); return; }
     if (!t) return;
     if (t.getAttribute && t.getAttribute("data-sch-backdrop") === "1") {
       closeModal();
@@ -2879,7 +2869,6 @@
   function pickRouteIntoForm(code) {
     var m = ui.modal;
     if (!m || m.type !== "edit" || !code) return;
-    ui.toast = null;
     if (!m.picker) m.picker = { cat: presetCategoryForDate(m.date), query: "" };
     var cat = presetCategory(m.picker.cat);
     var route = null;
@@ -3019,7 +3008,6 @@
       unlinkSplitNow: unlinkSplitNow,
       __setModal: function (m) { ui.modal = m ? clone(m) : null; },
       __getModal: function () { return ui.modal ? clone(ui.modal) : null; },
-      __getToast: function () { return ui.toast ? clone(ui.toast) : null; },
       calcMonthSummary: calcMonthSummary,
       renderSelectedCard: renderSelectedCard,
       renderSummaryCards: renderSummaryCards,
