@@ -8,7 +8,7 @@
   const VK_TIMEOUT = 4500;
   // ID сообщества ВКонтакте, которому принадлежит токен из конфига VK.
   const VK_GROUP_ID = "243219047";
-  const APP_VERSION_FALLBACK = "2.0.43";
+  const APP_VERSION_FALLBACK = "2.0.44";
   const DEV_PASS_SALT = "81717_dev_salt_2026";
   const DEV_PASS_HASH = "8458ac0fc4fddebcbc312e07da2ec58b54274ff5e5b9b7ee83a5ad5207c30d91";
   const INSTALL_ID_KEY = "metro_android_install_id";
