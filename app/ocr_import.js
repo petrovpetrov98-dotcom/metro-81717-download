@@ -1,5 +1,5 @@
 /* ============================================================
-   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.32)
+   Метро 81-717 — офлайн-OCR и импорт выписки для «Графика» (v2.0.33)
    Android APK: нативный Google ML Kit Text Recognition (локально, офлайн).
    Браузер / iPhone: локальный Tesseract.js из www/ocr/ (без CDN).
    Плюс ручной импорт текста из буфера обмена.
@@ -17,11 +17,19 @@
     reportTime: "Явка",
     handoverTime: "Сдача",
     reportPlace: "Место явки",
-    handoverPlace: "Место сдачи"
+    handoverPlace: "Место сдачи",
+    totalHours: "Всего"
   };
+  // Шесть полей смены — прежний контракт errors/suspect. «Всего» хранится
+  // отдельно (totalHours/totalError/totalSuspect), чтобы не менять старый формат.
   var ALL_FIELDS = ["date", "route", "reportTime", "handoverTime", "reportPlace", "handoverPlace"];
+  var ALL_REVIEW_FIELDS = ALL_FIELDS.concat(["totalHours"]);
   var PLACE_VALUES = ["Д", "М", "Мко"];
   var KIND_LABELS = { shift: "Смена", off: "Выходной", vacation: "Отпуск", sick: "Больничный" };
+  var MONTH_NAMES_RU = [
+    ["январ", 1], ["феврал", 2], ["март", 3], ["апрел", 4], ["ма", 5], ["июн", 6],
+    ["июл", 7], ["август", 8], ["сентябр", 9], ["октябр", 10], ["ноябр", 11], ["декабр", 12]
+  ];
 
   var state = {
     overlay: null,
@@ -31,7 +39,13 @@
     previewData: "",
     originalData: "",
     sourceData: "",
+    cropSourceData: "",
+    cropCanvas: null,
     boundsInfo: null,
+    monthInfo: null,
+    statementTotal: null,
+    totalCheck: null,
+    deskewAngle: 0,
     showOriginal: false,
     ocrUrl: "",
     canvas: null,
@@ -126,12 +140,104 @@
       r.suspect.reportPlace = false; r.suspect.handoverPlace = false;
     }
   }
+  /* ---------------- v2.0.33: шапка месяца, 5 колонок, «Всего», ВСЕГО */
+  var MONTH_LABELS_RU = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  // Месяц и год из шапки: «Октябрь 2026», «за октябрь 2026 г.», «Мая 2027».
+  function parseStatementHeader(text) {
+    var lines = String(text || "").split(/\r?\n/);
+    var re = /(январ|феврал|март|апрел|ма[йяе]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]{0,3}\s*[.,]?\s*(20\d{2})/i;
+    var limit = Math.min(lines.length, 30);
+    for (var i = 0; i < limit; i++) {
+      var line = lines[i];
+      if (!line) continue;
+      var m = re.exec(line);
+      if (!m) continue;
+      var w = m[1].toLowerCase(), mo = 0;
+      if (/^янв/.test(w)) mo = 1;
+      else if (/^фев/.test(w)) mo = 2;
+      else if (/^мар/.test(w)) mo = 3;
+      else if (/^апр/.test(w)) mo = 4;
+      else if (/^ма/.test(w)) mo = 5;
+      else if (/^июн/.test(w)) mo = 6;
+      else if (/^июл/.test(w)) mo = 7;
+      else if (/^авг/.test(w)) mo = 8;
+      else if (/^сен/.test(w)) mo = 9;
+      else if (/^окт/.test(w)) mo = 10;
+      else if (/^ноя/.test(w)) mo = 11;
+      else if (/^дек/.test(w)) mo = 12;
+      if (!mo) continue;
+      var y = +m[2];
+      if (y < 2000 || y > 2100) continue;
+      return { month: y + "-" + pad2(mo), year: y, monthNo: mo, raw: m[0].replace(/\s+/g, " ").trim() };
+    }
+    return null;
+  }
+  function monthLabelRu(monthKey) {
+    var m = /^(\d{4})-(\d{2})$/.exec(String(monthKey || ""));
+    if (!m) return String(monthKey || "");
+    var idx = +m[2] - 1;
+    return (idx >= 0 && idx < 12 ? MONTH_LABELS_RU[idx] : m[2]) + " " + m[1];
+  }
+  function statementMonthInfo(text, fallbackMonth) {
+    var h = parseStatementHeader(text);
+    var fb = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(fallbackMonth || "")) ? fallbackMonth : currentMonth();
+    if (h) return { month: h.month, source: "header", raw: h.raw, fallback: fb, mismatch: h.month !== fb };
+    return { month: fb, source: "fallback", raw: "", fallback: fb, mismatch: false };
+  }
+  // Десятичные часы из выписки: «8,48» = 8.48 ч (сотые доли часа), не 8:48.
+  function parseHundredths(v) {
+    if (v == null || v === "") return null;
+    if (typeof v === "number") {
+      if (!isFinite(v) || v < 0 || v > 24) return null;
+      return Math.round(v * 100);
+    }
+    var t = String(v).trim().replace(/\s+/g, "").replace(".", ",");
+    if (!t || /^[-—–]+$/.test(t)) return null;
+    var m = /^(\d{1,2}),(\d{2})$/.exec(t);
+    if (!m) return null;
+    var h = +m[1], fr = +m[2];
+    // Именно сотые доли часа (0,75 = 45 минут; 8,48 = 8,4833 ч), а не минуты:
+    // дробная часть 00–99, максимум 24,00 ч.
+    if (h > 24 || (h === 24 && fr > 0)) return null;
+    return h * 100 + fr;
+  }
+  function normalizeTotalText(v) {
+    var s = String(v == null ? "" : v).trim().replace(/\s+/g, "");
+    if (!s || /^[-—–]+$/.test(s)) return "";
+    var h = parseHundredths(s);
+    if (h == null) return null;
+    return Math.floor(h / 100) + "," + pad2(h % 100);
+  }
+  function fmtHundredths(h) {
+    if (h == null || !isFinite(Number(h))) return "—";
+    var n = Math.round(Number(h));
+    var sign = n < 0 ? "−" : "";
+    n = Math.abs(n);
+    return sign + Math.floor(n / 100) + "," + pad2(n % 100);
+  }
+  function timeToMin(t) {
+    var m = /^(\d{2}):(\d{2})$/.exec(String(t || ""));
+    if (!m) return null;
+    var h = +m[1], mi = +m[2];
+    if (h > 23 || mi > 59) return null;
+    return h * 60 + mi;
+  }
+  function durationMinCross(start, end) {
+    var a = timeToMin(start), b = timeToMin(end);
+    if (a == null || b == null) return null;
+    var d = b - a;
+    if (d < 0) d += 1440;
+    return d;
+  }
+  function minutesToHundredths(min) { return Math.round((Number(min) || 0) * 100 / 60); }
+
   function anyError(errors) {
     if (!errors) return false;
     for (var i = 0; i < ALL_FIELDS.length; i++) if (isTrue(errors[ALL_FIELDS[i]])) return true;
     return false;
   }
 
+  var lastParseMeta = null;
   /* ------------------------------------------- строгий разбор текста OCR */
   function extractDate(line, fallbackMonth) {
     var iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(line);
@@ -262,11 +368,385 @@
     if (/^\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}$/.test(t)) return false; // 10.02.2027 — дата
     var tm = /^(\d{1,2})[.:](\d{2})$/.exec(t);
     if (tm) return !(+tm[1] <= 23 && +tm[2] <= 59); // 07:00 / 15.32 — время; 97:90 / 25:00 — искажённое время
+    if (/^\d{1,2}[:.]\S{2}$/.test(t)) return true; // 16:2B, 07:0O — время с искажённой цифрой
     if (/^\d{3,}[A-Za-zА-Яа-яЁё]?$/.test(t)) return true; // 550, 01304, 2000д
     if (/^\d+[A-Za-zА-Яа-яЁё]+\d*$/.test(t)) return true; // 20оо, 15ЗО
     if (/^\d+[.,:;]+\d+(?:[.,:;]+\d+)*$/.test(t)) return true; // 15,32 (запятая), 15:3:0
     return false;
   }
+  // Место (Д / М / Мко) из одного токена; латинские двойники M/K/O/D тоже понимаем.
+  function placeFromToken(tok) {
+    var t = String(tok == null ? "" : tok).trim().replace(/[.,;:]+$/, "");
+    if (!t) return "";
+    t = t.replace(/[M]/g, "М").replace(/[m]/g, "м").replace(/[K]/g, "К").replace(/[k]/g, "к")
+      .replace(/[O]/g, "О").replace(/[o]/g, "о").replace(/^D$/, "Д").replace(/^d$/, "д");
+    var low = t.toLowerCase();
+    if (low === "д") return "Д";
+    if (low === "м") return "М";
+    if (low === "мко") return "Мко";
+    return "";
+  }
+  // Ячейка «Начало»/«Оконч.»: время и (необязательно) место, например «16:28 Д»,
+  // «00:57 Мко», «16:28Д». «-» — пустая ячейка. Ничего не угадываем.
+  function parseTimePlaceCell(raw) {
+    var src = String(raw == null ? "" : raw).trim().replace(/\s+/g, " ");
+    var out = {
+      time: "", place: "", raw: src, empty: !src, dash: /^[-—–]+$/.test(src),
+      badTokens: [], bad: { time: false, place: false, other: false }
+    };
+    if (!src || out.dash) return out;
+    var glued = /^(\d{1,2}[:.]\d{2})([A-Za-zА-Яа-яЁё]{1,3})$/.exec(src);
+    if (glued) src = glued[1] + " " + glued[2];
+    src.split(" ").forEach(function (tok) {
+      var t = tok.replace(/^[«»"'()]+|[«»"'()]+$/g, "").replace(/[.,;:]+$/, "");
+      if (!t) return;
+      if (/^\d{1,2}[:.]\d{2}$/.test(t) || /^\d{1,2}[:.]\S{2}$/.test(t)) {
+        var nt = /^\d{1,2}[:.]\d{2}$/.test(t) ? normTime(t) : "";
+        if (nt && !out.time) { out.time = nt; return; }
+        out.bad.time = true;
+        out.badTokens.push(tok);
+        return;
+      }
+      var pl = placeFromToken(t);
+      if (pl && !out.place) { out.place = pl; return; }
+      if (/^[A-Za-zА-Яа-яЁё]{1,3}$/.test(t) && !STOP_WORDS[t.toLowerCase()]) {
+        // Буквенный токен на месте «Д/М/Мко» не распознан как место — не угадываем.
+        out.bad.place = true;
+        out.badTokens.push(tok);
+        return;
+      }
+      out.bad.other = true;
+      out.badTokens.push(tok);
+    });
+    return out;
+  }
+  // Ячейка только со временем (старый 6-колоночный формат: места в отдельных колонках).
+  function parseTimeOnlyCell(raw) {
+    var p = parseTimePlaceCell(raw);
+    p.place = "";
+    return p;
+  }
+  function parseDateCell(raw, ctx) {
+    var s = String(raw == null ? "" : raw).trim();
+    var res = { key: "", day: null, explicit: false, invalid: false, raw: s };
+    if (!s) return res;
+    var fd = extractDate(s, ctx.monthKey);
+    if (fd && validDateKey(fd.key)) { res.key = fd.key; res.explicit = true; res.day = +fd.key.slice(8, 10); return res; }
+    if (/\b\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}\b/.test(s) || /\b\d{4}-\d{2}-\d{2}\b/.test(s)) { res.invalid = true; return res; }
+    var m = /^(\d{1,2})[.]?$/.exec(s);
+    if (m) {
+      var d = +m[1];
+      if (d >= 1 && d <= ctx.dim) { res.day = d; res.explicit = true; res.key = keyOf(ctx.year, ctx.month, d); }
+      else res.invalid = true;
+      return res;
+    }
+    res.invalid = true;
+    return res;
+  }
+  // Итоговая строка выписки «ВСЕГО: 159,21» (допускаем латинские двойники букв).
+  function parseStatementTotal(text) {
+    var lines = String(text || "").split(/\r?\n/);
+    var re = /(?:^|\s)[ВB][СC][ЕE][ГГ][ОO]\s*[:=.]?\s*(\d{1,4})[.,](\d{2})(?=\s|$)/i;
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i].replace(/[|]/g, " ").replace(/\s+/g, " ").trim();
+      if (!line) continue;
+      var m = re.exec(line);
+      if (!m) continue;
+      var h = +m[1], fr = +m[2];
+      if (!isFinite(h) || h > 9999) continue;
+      var hundredths = h * 100 + fr;
+      return { hundredths: hundredths, value: hundredths / 100, raw: m[0].trim(), text: m[1] + "," + m[2] };
+    }
+    return null;
+  }
+  function computeStatementTotalCheck(records, stTotal) {
+    if (!stTotal) return null;
+    var sum = 0, counted = 0, missing = 0;
+    (records || []).forEach(function (r) {
+      if (!r) return;
+      var kind = r.kind || "shift";
+      if (kind !== "shift") { counted++; return; }
+      var th = r.hasTotal ? parseHundredths(r.totalHours) : null;
+      if (th == null) { missing++; return; }
+      sum += th; counted++;
+    });
+    var delta = sum - stTotal.hundredths;
+    var status = (delta === 0 && missing === 0) ? "ok" : (missing > 0 ? "incomplete" : "mismatch");
+    return {
+      status: status, rowsSum: sum, rowsSumText: fmtHundredths(sum),
+      statement: stTotal.hundredths, statementText: fmtHundredths(stTotal.hundredths),
+      delta: delta, deltaText: fmtHundredths(Math.abs(delta)),
+      counted: counted, missing: missing
+    };
+  }
+  // Матсверка «Всего» = (Оконч. − Начало), часы округляются до сотых; переход
+  // через полночь учитывается. Значения полей НЕ пересчитываются автоматически.
+  function evaluateTotal(r) {
+    if (!r || !r.hasTotal) return false;
+    var kind = r.kind || "shift";
+    var totalText = r.totalHours == null ? "" : String(r.totalHours).trim();
+    var th = parseHundredths(totalText);
+    var invalid = !!totalText && th == null && !/^[-—–]+$/.test(totalText);
+    var check = { computed: null, stated: th, delta: null, computedMin: null, status: "" };
+    if (kind !== "shift") {
+      check.computed = 0;
+      check.delta = th == null ? 0 : th;
+      if (invalid) { check.status = "invalid"; r.totalError = true; }
+      else if (th != null && th !== 0) { check.status = "mismatch"; r.totalError = true; }
+      else { check.status = "ok"; r.totalError = false; }
+      r.totalCheck = check;
+      return r.totalError;
+    }
+    var durMin = (timeToMin(r.reportTime) != null && timeToMin(r.handoverTime) != null) ? durationMinCross(r.reportTime, r.handoverTime) : null;
+    var computed = durMin != null ? minutesToHundredths(durMin) : null;
+    check.computed = computed; check.computedMin = durMin;
+    if (computed != null && th != null) check.delta = th - computed;
+    if (th == null) { check.status = invalid ? "invalid" : "missing"; r.totalError = true; }
+    else if (computed == null) { check.status = "incomplete"; r.totalError = true; }
+    else if (check.delta !== 0) { check.status = "mismatch"; r.totalError = true; }
+    else { check.status = "ok"; r.totalError = false; }
+    r.totalCheck = check;
+    return r.totalError;
+  }
+  function fieldSuspect(r, field) {
+    if (!r) return false;
+    if (field === "totalHours") return !!(r.hasTotal && r.totalSuspect);
+    var kind = r.kind || "shift";
+    if (field !== "date" && kind !== "shift") return false;
+    return !!(r.suspect && isTrue(r.suspect[field]));
+  }
+  function fieldBlocked(r, field) {
+    if (!r) return false;
+    if (field === "totalHours") {
+      if (!r.hasTotal) return false;
+      if (r.totalError == null) evaluateTotal(r);
+      return r.totalError === true || r.totalSuspect === true;
+    }
+    var kind = r.kind || "shift";
+    if (field !== "date" && kind !== "shift") return false;
+    if (r.errors && isTrue(r.errors[field])) return true;
+    return fieldSuspect(r, field);
+  }
+  function recordBlocked(r) {
+    if (!r) return true;
+    if (recordHasErrors(r)) return true;
+    for (var i = 0; i < ALL_REVIEW_FIELDS.length; i++) {
+      if (fieldBlocked(r, ALL_REVIEW_FIELDS[i])) return true;
+    }
+    return false;
+  }
+  // Ручная отметка «Верно» для поля с низкой уверенностью (или правка значения).
+  function markFieldReviewed(r, field) {
+    if (!r) return false;
+    if (field === "totalHours") {
+      var n = normalizeTotalText(r.totalHours);
+      if (n === null) return false;
+      r.totalHours = n;
+      r.totalSuspect = false;
+      if (r.hasTotal) r.totalError = evaluateTotal(r);
+      return !r.totalError;
+    }
+    if (r.suspect) r.suspect[field] = false;
+    revalidateField(r, field);
+    return !fieldBlocked(r, field);
+  }
+  function recordHasSuspects(r) {
+    if (!r) return false;
+    for (var i = 0; i < ALL_REVIEW_FIELDS.length; i++) if (fieldSuspect(r, ALL_REVIEW_FIELDS[i])) return true;
+    return false;
+  }
+  // Кнопка «Верно» показывается только для низкой уверенности (жёлтое поле),
+  // но не для жёсткой ошибки распознавания/формата — её нужно исправлять.
+  function fieldNeedsVerify(r, field) {
+    if (!r || !fieldSuspect(r, field)) return false;
+    if (field === "totalHours") return !r.totalError;
+    return !(r.errors && isTrue(r.errors[field]));
+  }
+  function recordHasHardError(r) {
+    if (!r) return true;
+    if (recordHasErrors(r)) return true;
+    if (r.hasTotal) {
+      if (r.totalError == null) evaluateTotal(r);
+      return r.totalError === true;
+    }
+    return false;
+  }
+  function recordBlockReason(r) {
+    if (!r) return "";
+    if (recordHasErrors(r)) return "Сначала исправьте выделенные красным поля";
+    if (r.hasTotal) {
+      if (r.totalError == null) evaluateTotal(r);
+      if (r.totalError) return "Проверьте поле «Всего»: оно не сходится с расчётом (Оконч. − Начало)";
+    }
+    for (var i = 0; i < ALL_REVIEW_FIELDS.length; i++) {
+      if (fieldNeedsVerify(r, ALL_REVIEW_FIELDS[i])) return "Подтвердите жёлтые поля кнопкой «Верно» или исправьте значение";
+    }
+    return "";
+  }
+  function refreshTotalCheck() {
+    if (!state.statementTotal) { state.totalCheck = null; return null; }
+    state.totalCheck = computeStatementTotalCheck(state.records, state.statementTotal);
+    return state.totalCheck;
+  }
+  function totalCheckBlocked() {
+    if (!state.statementTotal) return false;
+    var tc = refreshTotalCheck();
+    return !!(tc && tc.status !== "ok");
+  }
+
+  function structuredCellsForLine(rawLine, meta) {
+    if (meta && meta.cells && meta.cells.length >= 4) {
+      var mt = meta.cells.map(function (c) { return c && c.text != null ? String(c.text).trim() : ""; });
+      if (mt.length >= 6) return { profile: "legacy6", cells: mt.slice(0, 6), meta: meta };
+      if (mt.length === 5) return { profile: "v5", cells: mt.slice(0, 5), meta: meta };
+      return { profile: "v4", cells: mt.slice(0, 4), meta: meta };
+    }
+    var line = String(rawLine == null ? "" : rawLine).trim();
+    if (line.indexOf("|") < 0) return null;
+    var parts = line.split("|").map(function (s) { return s.trim(); });
+    if (parts.length > 2 && parts[0] === "" && /^\|/.test(line)) parts.shift();
+    if (parts.length > 2 && parts[parts.length - 1] === "" && /\|$/.test(line)) parts.pop();
+    if (parts.length >= 6) return { profile: "legacy6", cells: parts.slice(0, 6), meta: null };
+    if (parts.length === 5) return { profile: "v5", cells: parts.slice(0, 5), meta: null };
+    return null;
+  }
+  function parseStructuredRow(entry, ctx) {
+    var profile = entry.structured;
+    var cells = (entry.cells || []).map(function (c) { return c == null ? "" : String(c).trim(); });
+    var meta = entry.meta || null;
+    var raw = entry.raw || entry.text || cells.join(" | ");
+    if (isHeaderRowText(raw) || parseStatementHeader(raw) || /(^|\s)[ВB][СC][ЕE][ГГ][ОO](?=\s|:|$)/i.test(raw) || /выписк|итого|подпис/i.test(raw)) return null;
+    var dateInfo = parseDateCell(cells[0], ctx);
+    if (!dateInfo.key && !dateInfo.day && !dateInfo.invalid) {
+      if (!cells.some(function (c, i) { return i > 1 && c; })) return null;
+    }
+    function mcell(i) {
+      if (!meta || !meta.cells) return null;
+      var c = meta.cells[i];
+      return c && c.text != null ? c : null;
+    }
+    function cellLow(i, rawText) {
+      var c = mcell(i);
+      if (c && c.confidence != null) {
+        var v = Number(c.confidence);
+        if (isFinite(v)) return v < 78;
+      }
+      if (ctx.hasWords) return lowConf(ctx.confMap, rawText);
+      return false;
+    }
+    function cellRect(i) {
+      var c = mcell(i);
+      if (!c) return null;
+      if (c.rect) return c.rect;
+      if (c.x0 != null && c.x1 != null) return { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
+      return null;
+    }
+    var routeCell = cells[1] || "";
+    var rtrim = routeCell.trim();
+    var kind = "shift", route = "", routeErr = false;
+    if (!rtrim || /^[-—–]+$/.test(rtrim)) routeErr = true;
+    else if (isOffLetter(rtrim) || /выходн/i.test(rtrim)) kind = "off";
+    else if (/^от(пуск)?$/i.test(rtrim) || /отпуск/i.test(rtrim)) kind = "vacation";
+    else if (/^б(ольничн\w*)?$/i.test(rtrim) || /больничн/i.test(rtrim)) kind = "sick";
+    else {
+      var rc = rtrim.replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+      if (looksLikeRoute(rc)) route = rc;
+      else routeErr = true;
+    }
+    var sp = parseTimePlaceCell(""), ep = parseTimePlaceCell("");
+    var reportPlace = "", handoverPlace = "", place1Err = false, place2Err = false;
+    var totalCell = "", hasTotal = false, incompleteCols = false;
+    if (profile === "v5") {
+      sp = parseTimePlaceCell(cells[2]); ep = parseTimePlaceCell(cells[3]);
+      totalCell = cells[4] || ""; hasTotal = true;
+    } else if (profile === "legacy6") {
+      sp = parseTimeOnlyCell(cells[2]); ep = parseTimeOnlyCell(cells[3]);
+      var p1 = placeFromToken(cells[4]), p2 = placeFromToken(cells[5]);
+      reportPlace = p1 || ""; handoverPlace = p2 || "";
+      place1Err = !p1; place2Err = !p2;
+    } else {
+      // 4 колонки вместо 5/6: неизвестно, какая ячейка потеряна. Не сдвигаем
+      // «Оконч.» в «Явку» и второе место в первое — строка блокируется.
+      incompleteCols = true;
+      sp = parseTimePlaceCell(""); ep = parseTimePlaceCell("");
+    }
+    var reportTime = sp.time || "", handoverTime = ep.time || "";
+    if (profile === "v5") { reportPlace = sp.place || ""; handoverPlace = ep.place || ""; }
+    var dateKey = dateInfo.key || "", dateErr = !dateKey;
+    if (kind !== "shift") {
+      reportTime = ""; handoverTime = ""; reportPlace = ""; handoverPlace = "";
+      route = ""; routeErr = false;
+    }
+    var errors = { date: dateErr, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
+    if (kind === "shift") {
+      errors.route = routeErr || !route;
+      if (incompleteCols) {
+        errors.reportTime = true; errors.handoverTime = true;
+        errors.reportPlace = true; errors.handoverPlace = true;
+      } else if (profile === "legacy6") {
+        errors.reportTime = !reportTime || sp.bad.time || sp.bad.other || sp.bad.place;
+        errors.reportPlace = !reportPlace || place1Err;
+        errors.handoverTime = !handoverTime || ep.bad.time || ep.bad.other || ep.bad.place;
+        errors.handoverPlace = !handoverPlace || place2Err;
+      } else {
+        errors.reportTime = !reportTime || sp.bad.time || sp.bad.other;
+        errors.reportPlace = !reportPlace || sp.bad.place || sp.bad.other;
+        errors.handoverTime = !handoverTime || ep.bad.time || ep.bad.other;
+        errors.handoverPlace = !handoverPlace || ep.bad.place || ep.bad.other;
+      }
+    }
+    var low0 = cellLow(0, cells[0]), low1 = cellLow(1, routeCell);
+    var low2 = cellLow(2, cells[2]), low3 = cellLow(3, cells[3]);
+    var suspect = {
+      date: !dateKey || low0,
+      route: kind === "shift" && (!route || low1),
+      reportTime: kind === "shift" && (!reportTime || sp.bad.time || low2),
+      handoverTime: kind === "shift" && (!handoverTime || ep.bad.time || low3),
+      reportPlace: kind === "shift" && (!reportPlace || sp.bad.place || low2),
+      handoverPlace: kind === "shift" && (!handoverPlace || ep.bad.place || low3)
+    };
+    var totalHours = "", totalRaw = "";
+    if (hasTotal) {
+      totalRaw = String(totalCell || "").trim();
+      var nTotal = normalizeTotalText(totalRaw);
+      totalHours = nTotal == null ? totalRaw : nTotal;
+    }
+    var rec = {
+      id: uid("r" + (ctx.seq++) + "_"),
+      date: dateKey, kind: kind,
+      route: kind === "shift" ? route : "",
+      reportTime: reportTime, handoverTime: handoverTime,
+      reportPlace: reportPlace, handoverPlace: handoverPlace,
+      totalHours: totalHours, totalRaw: totalRaw, hasTotal: hasTotal,
+      raw: raw, rawParts: entry.parts || [raw],
+      confirmed: false, suspect: suspect, errors: errors, totalSuspect: false
+    };
+    if (hasTotal) {
+      rec.totalSuspect = kind === "shift" && cellLow(4, totalCell);
+      evaluateTotal(rec);
+    }
+    if (meta && meta.cells) {
+      rec.cells = meta.cells.map(function (c, i) {
+        return c ? { col: i, text: c.text || "", confidence: c.confidence, rect: cellRect(i) } : { col: i, text: "", confidence: null, rect: null };
+      });
+      var map = (profile === "v5") ? { date: 0, route: 1, reportTime: 2, reportPlace: 2, handoverTime: 3, handoverPlace: 3, totalHours: 4 } :
+        (profile === "legacy6") ? { date: 0, route: 1, reportTime: 2, handoverTime: 3, reportPlace: 4, handoverPlace: 5 } :
+          { date: 0, route: 1, reportTime: 2, reportPlace: 2, handoverTime: 3, handoverPlace: 3 };
+      var rects = {};
+      ALL_REVIEW_FIELDS.forEach(function (f) {
+        var idx = map[f];
+        if (idx != null) { var rr = cellRect(idx); if (rr) rects[f] = { x0: rr.x0, y0: rr.y0, x1: rr.x1, y1: rr.y1 }; }
+      });
+      if (Object.keys(rects).length) {
+        rec.cropRects = rects;
+        rec.cropFrame = meta.frame ? { w: Number(meta.frame.w) || 0, h: Number(meta.frame.h) || 0 } : null;
+      }
+    }
+    rec.profile = profile;
+    if (dateKey) ctx.lastDay = +dateKey.slice(8, 10);
+    return rec;
+  }
+
   var STATEMENT_SKIP_RE = /(выписк|график|работ|бригад|табел|месяц|\bгод\b|итого|подпис|\bдата\b|явка|сдача|\bмаршрут\b|\bчисло\b|\bчас\b)/i;
 
   // Начало строки с дня месяца (1–31), но НЕ время «07:00»/«07.00» и не дата.
@@ -352,247 +832,356 @@
     return logical;
   }
 
-  function parseStatementText(text, words, fallbackMonth) {
-    var fb = fallbackMonth || currentMonth();
-    var mp = /^(\d{4})-(\d{2})$/.exec(fb);
-    var year = mp ? +mp[1] : new Date().getFullYear();
-    var month = mp ? +mp[2] : (new Date().getMonth() + 1);
-    var dim = daysInMonth(year, month);
-    var confMap = makeConfMap(words);
-    var logical = preprocessLines(String(text || "").split(/\r?\n/));
-    var records = [];
-    var lastDay = 0;
-    logical.forEach(function (entry) {
-      var line = entry.text;
-      var times = extractTimes(line);
-      if (STATEMENT_SKIP_RE.test(line) && times.length === 0) return;
-      var kindText = "";
-      if (/выходн/i.test(line)) kindText = "off";
-      else if (/отпуск/i.test(line) || /(^|\s)ОТ(?=\s|$)/.test(line)) kindText = "vacation";
-      else if (/больничн/i.test(line) || /(^|\s)Б(?=\s|$)/.test(line)) kindText = "sick";
-      var offRouteMatch = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([ВB])(?=\s|$|[.,;])/.exec(line);
-      var isOffChar = /(^|\s)[ВB](?=\s|$|\.)/.test(line) || !!offRouteMatch;
+  // Итоговое «Всего» в конце обычной строки: только с запятой (8,48 / 0,00),
+  // чтобы не спутать с временем 07.00 / 15.30 и не угадывать десятичную точку.
+  function extractTrailingTotal(line) {
+    var s = String(line == null ? "" : line).replace(/\s+$/, "");
+    var m = /(^|\s)(\d{1,2},\d{2})$/.exec(s);
+    if (!m) return { line: s, hasTotal: false, raw: "", totalHours: "" };
+    var work = s.slice(0, s.length - m[2].length).replace(/\s+$/, "");
+    var n = normalizeTotalText(m[2]);
+    return { line: work, hasTotal: true, raw: m[2], totalHours: n == null ? m[2] : n };
+  }
+  // Токен похож на место (валидное Д/М/Мко) или на искажённую букву места (A и т.п.).
+  function isPlaceLikeToken(t) {
+    if (!t) return false;
+    if (placeFromToken(t)) return true;
+    return /^[A-Za-zА-Яа-яЁё]$/.test(t) && !isOffLetter(t) && !STOP_WORDS[t.toLowerCase()];
+  }
 
-      var fullDate = extractDate(line, "");
-      if (fullDate && !validDateKey(fullDate.key)) fullDate = null;
-      var invalidDateToken = false;
-      if (!fullDate) {
-        var dateLike = /\b\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/.exec(line);
-        if (dateLike) invalidDateToken = true;
-      }
-      var dayMatch = DAY_START_RE.exec(line);
-      var dayRaw = dayMatch ? dayMatch[1] : "";
-      var firstToken = line.split(/\s+/)[0] || "";
-      if (dayMatch && firstToken !== dayRaw && looksLikeRoute(firstToken)) dayMatch = null;
-      var placesProbe = extractPlaces(line);
-      var hasDataAnchor = !!fullDate || invalidDateToken || !!dayMatch;
-      var hasAnyToken = false, hasMalformedProbe = false, hasRouteProbe = false;
-      line.split(/\s+/).forEach(function (tk) {
-        var t = tk.replace(/^[«»"'()]+|[«»"'()]+$/g, "");
-        if (!t || STOP_WORDS[t.toLowerCase()]) return;
-        if (isMalformedToken(t)) { hasMalformedProbe = true; hasAnyToken = true; return; }
-        if (looksLikeRoute(t)) { hasRouteProbe = true; hasAnyToken = true; }
-      });
+  function parsePlainEntry(entry, ctx) {
+    var rawLine = String(entry && entry.text != null ? entry.text : "");
+    if (STATEMENT_SKIP_RE.test(rawLine) && extractTimes(rawLine).length === 0) return null;
+    var tot = extractTrailingTotal(rawLine);
+    var line = tot.line;
+    var times = extractTimes(line);
+    if (STATEMENT_SKIP_RE.test(rawLine) && times.length === 0) return null;
+    var kindText = "";
+    if (/выходн/i.test(line)) kindText = "off";
+    else if (/отпуск/i.test(line) || /(^|\s)ОТ(?=\s|$)/.test(line)) kindText = "vacation";
+    else if (/больничн/i.test(line) || /(^|\s)Б(?=\s|$)/.test(line)) kindText = "sick";
+    var offRouteMatch = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([ВB])(?=\s|$|[.,;])/.exec(line);
+    var isOffChar = /(^|\s)[ВB](?=\s|$|\.)/.test(line) || !!offRouteMatch;
 
-      var kind = "shift";
-      if (times.length >= 1) kind = "shift";
-      else if (kindText) kind = kindText;
-      else if (isOffChar && !hasMalformedProbe && (times.length === 0 || !!offRouteMatch)) kind = "off";
-      // Строка с датой/днём и остальными полями, но без распознанного времени —
-      // это черновик смены с ошибкой распознавания, его нельзя молча выбрасывать.
-      else if (hasDataAnchor && (hasRouteProbe || hasMalformedProbe || placesProbe.length > 0)) kind = "shift";
-      else return;
-      var explicitDay = null;
-      var dayInvalid = false;
-      if (dayMatch && !fullDate) {
-        var dn = +dayMatch[1];
-        if (dn >= 1 && dn <= 31) explicitDay = dn;
-        else { dayRaw = ""; dayInvalid = true; }
-      } else if (!dayMatch) dayRaw = "";
-      var places = extractPlaces(line);
-
-      var dateKey = "", inferred = false, dateError = false;
-      if (fullDate) dateKey = fullDate.key;
-      else if (invalidDateToken || dayInvalid) { dateKey = ""; dateError = true; }
-      else if (explicitDay != null) {
-        if (explicitDay < 1 || explicitDay > dim) { dateKey = ""; dateError = true; }
-        else dateKey = keyOf(year, month, explicitDay);
-      } else {
-        if (times.length === 0) return;
-        if (lastDay >= dim) { dateKey = ""; dateError = true; }
-        else {
-          explicitDay = lastDay + 1;
-          dateKey = keyOf(year, month, explicitDay);
-          inferred = true;
-          dateError = true; // день по порядку строк — только для сверки, не автоисправление
-        }
-      }
-
-      var rest = line;
-      function cutToken(str) {
-        if (!str) return;
-        rest = rest.replace(new RegExp("(^|\\s)" + escRe(str) + "(?=\\s|$)", "g"), " ").replace(/\s+/g, " ").trim();
-      }
-      if (fullDate) rest = rest.replace(new RegExp("^\\s*" + escRe(fullDate.raw)), " ").replace(/\s+/g, " ").trim();
-      times.forEach(function (t) { cutToken(t.raw); });
-      places.forEach(function (p) { cutToken(p.raw); });
-      if (!fullDate && dayRaw) rest = rest.replace(new RegExp("^\\s*" + escRe(dayRaw) + "(?=\\s|$)"), " ").replace(/\s+/g, " ").trim();
-
-      var route = "", routeAmbiguous = false;
-      if (kind === "shift") {
-        var explicitRoute = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([A-Za-zА-Яа-яЁё0-9\-]{1,10})/i.exec(line);
-        if (explicitRoute) {
-          var exTok = explicitRoute[1].replace(/[.,;:]+$/, "");
-          if (isOffLetter(exTok)) { /* одиночная В/B — статус выходного, не маршрут */ }
-          else if (looksLikeRoute(exTok)) route = exTok;
-          else routeAmbiguous = true;
-        } else {
-          // Маршрут ищем только до первого времени: токены после времён относятся
-          // к колонкам мест и не должны становиться «вторым маршрутом».
-          var routeLine = line;
-          if (fullDate) routeLine = maskTokenOccurrences(routeLine, fullDate.raw);
-          else if (dayRaw) routeLine = maskTokenOccurrences(routeLine, dayRaw);
-          times.forEach(function (t) { routeLine = maskTokenOccurrences(routeLine, t.raw); });
-          places.forEach(function (p) { routeLine = maskTokenOccurrences(routeLine, p.raw); });
-          var routeLimit = times.length ? times[0].pos : Infinity;
-          var rtRe = /\S+/g, rm;
-          while ((rm = rtRe.exec(routeLine))) {
-            if (rm.index >= routeLimit) continue;
-            var tok = rm[0].replace(/^[«»"'()]+|[«»"'()]+$/g, "");
-            if (!tok) continue;
-            if (STOP_WORDS[tok.toLowerCase()]) continue;
-            if (isMalformedToken(tok)) continue;
-            if (looksLikeRoute(tok)) {
-              if (!route) route = tok;
-              else if (tok !== route) routeAmbiguous = true;
-            }
-          }
-        }
-      }
-
-      var malformedTokens = [], extraRouteTokens = [];
-      if (kind === "shift") {
-        var consumed = {};
-        var consume = function (v) {
-          if (!v) return;
-          var k = String(v).replace(/^[«»"'()]+|[«»"'()]+$/g, "").toLowerCase();
-          if (k) consumed[k] = (consumed[k] || 0) + 1;
-        };
-        if (fullDate) consume(fullDate.raw);
-        if (!fullDate && dayRaw) consume(dayRaw);
-        times.forEach(function (t) { consume(t.raw); });
-        places.forEach(function (p) { consume(p.raw); });
-        if (route) consume(route);
-        var tokRe = /\S+/g, mm;
-        while ((mm = tokRe.exec(line))) {
-          var rawTok = mm[0];
-          var cleanTok = rawTok.replace(/^[«»"'()]+|[«»"'()]+$/g, "");
-          if (!cleanTok) continue;
-          var lk = cleanTok.toLowerCase();
-          if (consumed[lk] > 0) { consumed[lk]--; continue; }
-          if (STOP_WORDS[lk]) continue;
-          if (/^[ВB]$/.test(cleanTok)) continue;
-          if (isMalformedToken(cleanTok)) { malformedTokens.push({ text: cleanTok, pos: mm.index }); continue; }
-          if (looksLikeRoute(cleanTok)) extraRouteTokens.push({ text: cleanTok, pos: mm.index });
-        }
-      }
-
-      // Позиционное распределение времён по слотам «Явка» → «Сдача».
-      // Искажённый токен (15,32 / 2000д / 01304 / 550) занимает свою позицию
-      // и оставляет поле пустым с ошибкой, а не сдвигает следующее время и
-      // не превращается в догадку. Всё, что не распознано, остаётся пустым.
-      if (kind === "shift" && isOffLetter(route)) kind = "off";
-      var errors = { date: false, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
-      if (dateError || !dateKey) errors.date = true;
-      var slotVal = ["", ""], slotRaw = ["", ""], slotErr = [false, false];
-      var badAsTime = [];
-      if (kind === "shift") {
-        errors.route = !route || routeAmbiguous || extraRouteTokens.length > 0;
-        errors.reportPlace = !places[0] || places.length > 2;
-        errors.handoverPlace = !places[1] || places.length > 2;
-
-        var toks = [], tr;
-        var tokScan = /\S+/g;
-        while ((tr = tokScan.exec(line))) {
-          toks.push({ raw: tr[0], clean: tr[0].replace(/^[«»"'()]+|[«»"'()]+$/g, ""), pos: tr.index });
-        }
-        var dateEnd = 0;
-        if (fullDate) {
-          for (var di = 0; di < toks.length; di++) if (toks[di].clean === fullDate.raw) { dateEnd = toks[di].pos + toks[di].raw.length; break; }
-        } else if (dayRaw && toks.length && toks[0].clean === dayRaw) {
-          dateEnd = toks[0].pos + toks[0].raw.length;
-        }
-        var routeEnd = 0;
-        if (route) {
-          for (var ri = 0; ri < toks.length; ri++) {
-            if (toks[ri].pos >= dateEnd && toks[ri].clean.toLowerCase() === route.toLowerCase()) { routeEnd = toks[ri].pos + toks[ri].raw.length; break; }
-          }
-        }
-        var placesPos = places.length ? places[0].pos : Infinity;
-        var seq = [];
-        times.forEach(function (t) { seq.push({ pos: t.pos, value: t.value, raw: t.raw, bad: false }); });
-        if (times.length <= 2) {
-          malformedTokens.forEach(function (mt) {
-            if (!(mt.pos > Math.max(dateEnd, routeEnd))) return;
-            if (mt.pos >= placesPos) return;
-            // Если маршрут не распознан, искажённый токен ПЕРЕД первым временем —
-            // это колонка маршрута (например, 550), а не время.
-            if (!route && times.length && mt.pos < times[0].pos) return;
-            seq.push({ pos: mt.pos, value: "", raw: mt.text, bad: true, malformed: true });
-            badAsTime.push(mt);
-          });
-        }
-        seq.sort(function (a, b) { return a.pos - b.pos; });
-        var overflow = seq.length > 2;
-        for (var si = 0; si < 2 && si < seq.length; si++) {
-          if (seq[si].bad) { slotErr[si] = true; }
-          else { slotVal[si] = seq[si].value; slotRaw[si] = seq[si].raw; }
-        }
-        if (!slotVal[0]) slotErr[0] = true;
-        if (!slotVal[1]) slotErr[1] = true;
-        if (overflow) { slotErr[0] = true; slotErr[1] = true; }
-        errors.reportTime = slotErr[0];
-        errors.handoverTime = slotErr[1];
-
-        var placesRegion = false, extraRegion = false;
-        malformedTokens.forEach(function (mt) {
-          if (badAsTime.indexOf(mt) >= 0) return;
-          if (places.length < 2) placesRegion = true;
-          else extraRegion = true;
-        });
-        if (placesRegion) { errors.reportPlace = true; errors.handoverPlace = true; }
-        if (extraRegion) errors.route = true;
-      }
-
-      var suspect = {
-        date: inferred || !dateKey || (fullDate ? lowConf(confMap, fullDate.raw) : (dayRaw ? lowConf(confMap, dayRaw) : true)),
-        route: kind === "shift" && (!route || lowConf(confMap, route)),
-        reportTime: kind === "shift" && (!slotVal[0] || lowConf(confMap, slotRaw[0])),
-        handoverTime: kind === "shift" && (!slotVal[1] || lowConf(confMap, slotRaw[1])),
-        reportPlace: kind === "shift" && (!places[0] || lowConf(confMap, places[0].raw)),
-        handoverPlace: kind === "shift" && (!places[1] || lowConf(confMap, places[1].raw))
-      };
-      var rec = {
-        id: uid("r" + records.length + "_"),
-        date: dateKey,
-        kind: kind,
-        route: kind === "shift" ? route : "",
-        reportTime: kind === "shift" ? slotVal[0] : "",
-        handoverTime: kind === "shift" ? slotVal[1] : "",
-        reportPlace: kind === "shift" && places[0] ? places[0].value : "",
-        handoverPlace: kind === "shift" && places[1] ? places[1].value : "",
-        raw: line,
-        rawParts: entry.parts || [line],
-        confirmed: false,
-        suspect: suspect,
-        errors: errors
-      };
-      if (dateKey) {
-        var dd = +dateKey.slice(8, 10);
-        if (dd) lastDay = dd;
-      }
-      records.push(rec);
+    var fullDate = extractDate(line, "");
+    if (fullDate && !validDateKey(fullDate.key)) fullDate = null;
+    var invalidDateToken = false;
+    if (!fullDate) {
+      var dateLike = /\b\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/.exec(line);
+      if (dateLike) invalidDateToken = true;
+    }
+    var dayMatch = DAY_START_RE.exec(line);
+    var dayRaw = dayMatch ? dayMatch[1] : "";
+    var firstToken = line.split(/\s+/)[0] || "";
+    if (dayMatch && firstToken !== dayRaw && looksLikeRoute(firstToken)) dayMatch = null;
+    var placesProbe = extractPlaces(line);
+    var hasDataAnchor = !!fullDate || invalidDateToken || !!dayMatch;
+    var hasAnyToken = false, hasMalformedProbe = false, hasRouteProbe = false;
+    line.split(/\s+/).forEach(function (tk) {
+      var t = tk.replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+      if (!t || STOP_WORDS[t.toLowerCase()]) return;
+      if (isMalformedToken(t)) { hasMalformedProbe = true; hasAnyToken = true; return; }
+      if (looksLikeRoute(t)) { hasRouteProbe = true; hasAnyToken = true; }
     });
+
+    var kind = "shift";
+    if (times.length >= 1) kind = "shift";
+    else if (kindText) kind = kindText;
+    else if (isOffChar && !hasMalformedProbe && (times.length === 0 || !!offRouteMatch)) kind = "off";
+    else if (hasDataAnchor && (hasRouteProbe || hasMalformedProbe || placesProbe.length > 0)) kind = "shift";
+    else return null;
+
+    var explicitDay = null;
+    var dayInvalid = false;
+    if (dayMatch && !fullDate) {
+      var dn = +dayMatch[1];
+      if (dn >= 1 && dn <= 31) explicitDay = dn;
+      else { dayRaw = ""; dayInvalid = true; }
+    } else if (!dayMatch) dayRaw = "";
+
+    var dateKey = "", inferred = false, dateError = false;
+    if (fullDate) dateKey = fullDate.key;
+    else if (invalidDateToken || dayInvalid) { dateKey = ""; dateError = true; }
+    else if (explicitDay != null) {
+      if (explicitDay < 1 || explicitDay > ctx.dim) { dateKey = ""; dateError = true; }
+      else dateKey = keyOf(ctx.year, ctx.month, explicitDay);
+    } else {
+      if (times.length === 0) return null;
+      if (ctx.lastDay >= ctx.dim) { dateKey = ""; dateError = true; }
+      else {
+        explicitDay = ctx.lastDay + 1;
+        dateKey = keyOf(ctx.year, ctx.month, explicitDay);
+        inferred = true;
+        dateError = true; // день по порядку строк — только для сверки, не автоисправление
+      }
+    }
+
+    var rest = line;
+    function cutToken(str) {
+      if (!str) return;
+      rest = rest.replace(new RegExp("(^|\\s)" + escRe(str) + "(?=\\s|$)", "g"), " ").replace(/\s+/g, " ").trim();
+    }
+    if (fullDate) rest = rest.replace(new RegExp("^\\s*" + escRe(fullDate.raw)), " ").replace(/\s+/g, " ").trim();
+    times.forEach(function (t) { cutToken(t.raw); });
+    placesProbe.forEach(function (p) { cutToken(p.raw); });
+    if (!fullDate && dayRaw) rest = rest.replace(new RegExp("^\\s*" + escRe(dayRaw) + "(?=\\s|$)"), " ").replace(/\s+/g, " ").trim();
+
+    var route = "", routeAmbiguous = false;
+    if (kind === "shift") {
+      var explicitRoute = /(?:маршрут|м-?т|марш\.?|№)\s*[:.]?\s*([A-Za-zА-Яа-яЁё0-9\-]{1,10})/i.exec(line);
+      if (explicitRoute) {
+        var exTok = explicitRoute[1].replace(/[.,;:]+$/, "");
+        if (isOffLetter(exTok)) { /* одиночная В/B — статус выходного, не маршрут */ }
+        else if (looksLikeRoute(exTok)) route = exTok;
+        else routeAmbiguous = true;
+      } else {
+        // Маршрут ищем только до первого времени: токены после времён относятся
+        // к колонкам мест и не должны становиться «вторым маршрутом».
+        var routeLine = line;
+        if (fullDate) routeLine = maskTokenOccurrences(routeLine, fullDate.raw);
+        else if (dayRaw) routeLine = maskTokenOccurrences(routeLine, dayRaw);
+        times.forEach(function (t) { routeLine = maskTokenOccurrences(routeLine, t.raw); });
+        placesProbe.forEach(function (p) { routeLine = maskTokenOccurrences(routeLine, p.raw); });
+        var routeLimit = times.length ? times[0].pos : Infinity;
+        var rtRe = /\S+/g, rm;
+        while ((rm = rtRe.exec(routeLine))) {
+          if (rm.index >= routeLimit) continue;
+          var tok = rm[0].replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+          if (!tok) continue;
+          if (STOP_WORDS[tok.toLowerCase()]) continue;
+          if (isMalformedToken(tok)) continue;
+          if (looksLikeRoute(tok)) {
+            if (!route) route = tok;
+            else if (tok !== route) routeAmbiguous = true;
+          }
+        }
+      }
+    }
+
+    var malformedTokens = [], extraRouteTokens = [];
+    if (kind === "shift") {
+      var consumed = {};
+      var consume = function (v) {
+        if (!v) return;
+        var k = String(v).replace(/^[«»"'()]+|[«»"'()]+$/g, "").toLowerCase();
+        if (k) consumed[k] = (consumed[k] || 0) + 1;
+      };
+      if (fullDate) consume(fullDate.raw);
+      if (!fullDate && dayRaw) consume(dayRaw);
+      times.forEach(function (t) { consume(t.raw); });
+      placesProbe.forEach(function (p) { consume(p.raw); });
+      if (route) consume(route);
+      var tokRe = /\S+/g, mm;
+      while ((mm = tokRe.exec(line))) {
+        var rawTok = mm[0];
+        var cleanTok = rawTok.replace(/^[«»"'()]+|[«»"'()]+$/g, "");
+        if (!cleanTok) continue;
+        var lk = cleanTok.toLowerCase();
+        if (consumed[lk] > 0) { consumed[lk]--; continue; }
+        if (STOP_WORDS[lk]) continue;
+        if (/^[ВB]$/.test(cleanTok)) continue;
+        if (isMalformedToken(cleanTok)) { malformedTokens.push({ text: cleanTok, pos: mm.index }); continue; }
+        if (looksLikeRoute(cleanTok)) extraRouteTokens.push({ text: cleanTok, pos: mm.index });
+      }
+    }
+
+    if (kind === "shift" && isOffLetter(route)) kind = "off";
+    var errors = { date: false, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
+    if (dateError || !dateKey) errors.date = true;
+    var slotVal = ["", ""], slotRaw = ["", ""], slotErr = [false, false];
+    var badAsTime = [];
+    var reportPlace = "", handoverPlace = "", reportPlaceRaw = "", handoverPlaceRaw = "";
+    var reportPlaceBad = false, handoverPlaceBad = false;
+    if (kind === "shift") {
+      var toks = [], tr;
+      var tokScan = /\S+/g;
+      while ((tr = tokScan.exec(line))) {
+        toks.push({ raw: tr[0], clean: tr[0].replace(/^[«»"'()]+|[«»"'()]+$/g, ""), pos: tr.index });
+      }
+      var dateEnd = 0;
+      if (fullDate) {
+        for (var di = 0; di < toks.length; di++) if (toks[di].clean === fullDate.raw) { dateEnd = toks[di].pos + toks[di].raw.length; break; }
+      } else if (dayRaw && toks.length && toks[0].clean === dayRaw) {
+        dateEnd = toks[0].pos + toks[0].raw.length;
+      }
+      var routeEnd = 0;
+      if (route) {
+        for (var ri = 0; ri < toks.length; ri++) {
+          if (toks[ri].pos >= dateEnd && toks[ri].clean.toLowerCase() === route.toLowerCase()) { routeEnd = toks[ri].pos + toks[ri].raw.length; break; }
+        }
+      }
+      // Позиции токенов-мест (включая искажённые однобуквенные): второе место
+      // не переезжает в первое, если первое не распознано.
+      var placeToks = [];
+      toks.forEach(function (t) {
+        if (!isPlaceLikeToken(t.clean)) return;
+        placeToks.push({ clean: t.clean, pos: t.pos, value: placeFromToken(t.clean) || "" });
+      });
+      var placesPos = placeToks.length ? placeToks[0].pos : Infinity;
+      var paired = false, between = [], afterSecond = [], beforeFirst = [];
+      if (times.length >= 2) {
+        var betweenToks = toks.filter(function (t) { return t.pos > times[0].pos && t.pos < times[1].pos; });
+        paired = betweenToks.some(function (t) { return isPlaceLikeToken(t.clean) || /^[-—–]+$/.test(t.clean); });
+        if (paired) {
+          between = placeToks.filter(function (p) { return p.pos > times[0].pos && p.pos < times[1].pos; });
+          afterSecond = placeToks.filter(function (p) { return p.pos > times[1].pos; });
+          beforeFirst = placeToks.filter(function (p) { return p.pos < times[0].pos; });
+        }
+      }
+      var placeExtra = false;
+      if (paired) {
+        reportPlaceRaw = between[0] ? between[0].clean : "";
+        reportPlace = between[0] ? between[0].value : "";
+        reportPlaceBad = !!(between[0] && !between[0].value);
+        handoverPlaceRaw = afterSecond[0] ? afterSecond[0].clean : "";
+        handoverPlace = afterSecond[0] ? afterSecond[0].value : "";
+        handoverPlaceBad = !!(afterSecond[0] && !afterSecond[0].value);
+        placeExtra = beforeFirst.length > 0 || between.length > 1 || afterSecond.length > 1;
+      } else {
+        reportPlaceRaw = placeToks[0] ? placeToks[0].clean : "";
+        reportPlace = placeToks[0] ? placeToks[0].value : "";
+        reportPlaceBad = !!(placeToks[0] && !placeToks[0].value);
+        handoverPlaceRaw = placeToks[1] ? placeToks[1].clean : "";
+        handoverPlace = placeToks[1] ? placeToks[1].value : "";
+        handoverPlaceBad = !!(placeToks[1] && !placeToks[1].value);
+        placeExtra = placeToks.length > 2;
+      }
+      errors.route = !route || routeAmbiguous || extraRouteTokens.length > 0;
+      errors.reportPlace = !reportPlace || reportPlaceBad || placeExtra;
+      errors.handoverPlace = !handoverPlace || handoverPlaceBad || placeExtra;
+
+      var seq = [];
+      times.forEach(function (t) { seq.push({ pos: t.pos, value: t.value, raw: t.raw, bad: false }); });
+      if (times.length <= 2) {
+        malformedTokens.forEach(function (mt) {
+          if (!(mt.pos > Math.max(dateEnd, routeEnd))) return;
+          if (mt.pos >= placesPos) return;
+          if (!route && times.length && mt.pos < times[0].pos) return;
+          seq.push({ pos: mt.pos, value: "", raw: mt.text, bad: true, malformed: true });
+          badAsTime.push(mt);
+        });
+      }
+      seq.sort(function (a, b) { return a.pos - b.pos; });
+      var overflow = seq.length > 2;
+      for (var si = 0; si < 2 && si < seq.length; si++) {
+        if (seq[si].bad) { slotErr[si] = true; }
+        else { slotVal[si] = seq[si].value; slotRaw[si] = seq[si].raw; }
+      }
+      if (!slotVal[0]) slotErr[0] = true;
+      if (!slotVal[1]) slotErr[1] = true;
+      if (overflow) { slotErr[0] = true; slotErr[1] = true; }
+      errors.reportTime = slotErr[0];
+      errors.handoverTime = slotErr[1];
+
+      var placesRegion = false, extraRegion = false;
+      malformedTokens.forEach(function (mt) {
+        if (badAsTime.indexOf(mt) >= 0) return;
+        if (placeToks.length < 2) placesRegion = true;
+        else extraRegion = true;
+      });
+      if (placesRegion) { errors.reportPlace = true; errors.handoverPlace = true; }
+      if (extraRegion) errors.route = true;
+    }
+
+    var suspect = {
+      date: inferred || !dateKey || (fullDate ? lowConf(ctx.confMap, fullDate.raw) : (dayRaw ? lowConf(ctx.confMap, dayRaw) : true)),
+      route: kind === "shift" && (!route || lowConf(ctx.confMap, route)),
+      reportTime: kind === "shift" && (!slotVal[0] || lowConf(ctx.confMap, slotRaw[0])),
+      handoverTime: kind === "shift" && (!slotVal[1] || lowConf(ctx.confMap, slotRaw[1])),
+      reportPlace: kind === "shift" && (!reportPlace || (reportPlaceRaw ? lowConf(ctx.confMap, reportPlaceRaw) : false)),
+      handoverPlace: kind === "shift" && (!handoverPlace || (handoverPlaceRaw ? lowConf(ctx.confMap, handoverPlaceRaw) : false))
+    };
+    var rec = {
+      id: uid("r" + (ctx.seq++) + "_"),
+      date: dateKey,
+      kind: kind,
+      route: kind === "shift" ? route : "",
+      reportTime: kind === "shift" ? slotVal[0] : "",
+      handoverTime: kind === "shift" ? slotVal[1] : "",
+      reportPlace: kind === "shift" ? reportPlace : "",
+      handoverPlace: kind === "shift" ? handoverPlace : "",
+      totalHours: tot.hasTotal ? tot.totalHours : "",
+      totalRaw: tot.hasTotal ? tot.raw : "",
+      hasTotal: !!tot.hasTotal,
+      raw: rawLine,
+      rawParts: entry.parts || [rawLine],
+      confirmed: false,
+      suspect: suspect,
+      errors: errors,
+      totalSuspect: false
+    };
+    if (rec.hasTotal) evaluateTotal(rec);
+    if (dateKey) {
+      var dd = +dateKey.slice(8, 10);
+      if (dd) ctx.lastDay = dd;
+    }
+    return rec;
+  }
+
+  function parseStatementText(text, words, fallbackMonth, structuredInput) {
+    var rawText = String(text == null ? "" : text);
+    var monthInfo = statementMonthInfo(rawText, fallbackMonth);
+    var effectiveMonth = monthInfo.month;
+    var mp = /^(\d{4})-(\d{2})$/.exec(effectiveMonth);
+    var now = new Date();
+    var year = mp ? +mp[1] : now.getFullYear();
+    var month = mp ? +mp[2] : (now.getMonth() + 1);
+    var dim = daysInMonth(year, month);
+    var ctx = {
+      year: year, month: month, dim: dim, monthKey: effectiveMonth,
+      confMap: makeConfMap(words), hasWords: !!(words && words.length),
+      lastDay: 0, seq: 0
+    };
+    var stTotal = parseStatementTotal(rawText);
+    var records = [];
+    if (structuredInput && structuredInput.length) {
+      structuredInput.forEach(function (entry) {
+        if (!entry) return;
+        var cells = entry.cells || [];
+        var profile = entry.profile || (cells.length >= 6 ? "legacy6" : (cells.length === 5 ? "v5" : (cells.length === 4 ? "v4" : null)));
+        if (!profile) return;
+        var rec = parseStructuredRow({
+          structured: profile, cells: cells, meta: entry.meta || null,
+          raw: entry.raw || "", parts: entry.parts || [entry.raw || ""]
+        }, ctx);
+        if (rec) records.push(rec);
+      });
+    } else {
+      var rawLines = rawText.split(/\r?\n/);
+      var plainBuf = [];
+      var flushPlain = function () {
+        if (!plainBuf.length) return;
+        var logical = preprocessLines(plainBuf);
+        plainBuf = [];
+        logical.forEach(function (entry) {
+          var rec = parsePlainEntry(entry, ctx);
+          if (rec) records.push(rec);
+        });
+      };
+      rawLines.forEach(function (rawLine) {
+        var trimmed = String(rawLine == null ? "" : rawLine).trim();
+        if (!trimmed) return;
+        if (trimmed.indexOf("|") >= 0) {
+          var st = structuredCellsForLine(trimmed, null);
+          if (st && st.profile) {
+            flushPlain();
+            var rec = parseStructuredRow({
+              structured: st.profile, cells: st.cells, meta: st.meta || null,
+              raw: trimmed, parts: [trimmed]
+            }, ctx);
+            if (rec) records.push(rec);
+            return;
+          }
+        }
+        plainBuf.push(rawLine);
+      });
+      flushPlain();
+    }
+    lastParseMeta = {
+      monthInfo: monthInfo,
+      statementTotal: stTotal,
+      totalCheck: computeStatementTotalCheck(records, stTotal)
+    };
     return records;
   }
   function parseOcrText(text, words, fallbackMonth) {
@@ -625,6 +1214,19 @@
   function revalidateField(r, field) {
     if (!r) return false;
     if (!r.errors) r.errors = {};
+    if (field === "totalHours") {
+      // «Всего» — контрольное поле: принимаем только формат часов «8,48»
+      // (точка/запятая), значения не угадываем. Сверка с (Оконч. − Начало)
+      // включает переход через полночь и округление до сотых.
+      r.hasTotal = true;
+      var rawTotal = String(r.totalHours == null ? "" : r.totalHours).trim();
+      r.totalHours = rawTotal;
+      var normTotal = normalizeTotalText(rawTotal);
+      if (normTotal !== null) r.totalHours = normTotal;
+      evaluateTotal(r);
+      if (!r.totalError) r.totalSuspect = false;
+      return !fieldBlocked(r, "totalHours");
+    }
     if (field === "route") {
       r.route = String(r.route || "").trim();
       if (isOffLetter(r.route)) {
@@ -692,6 +1294,10 @@
       if (!r) return;
       var errs = r.errors ? r.errors : validateRecord(r);
       if (anyError(errs)) return;
+      if (r.hasTotal) {
+        if (r.totalError == null) evaluateTotal(r);
+        if (r.totalError) return; // «Всего» не сходится/не заполнено — строку не сохраняем
+      }
       if (!validDateKey(r.date)) return;
       var m = r.date.slice(0, 7);
       if (!months[m]) months[m] = { month: m, days: {}, trash: [], normOverrideMin: null };
@@ -1173,6 +1779,111 @@
   }
   // В браузере/на iPhone: готовим мини-Canvas по одной строке таблицы.
   /* ------------------------------------------- сетка ячеек таблицы (строки × столбцы) */
+  /* ------------------------------------------- компенсация наклона листа */
+  // Оценка небольшого наклона таблицы (до ±5°) по вертикальным линиям/краям
+  // символов: ищем угол, при котором проекция тёмных точек на ось X даёт
+  // самые острые пики столбцов. Возвращает угол в градусах (0 — ровно).
+  function detectDeskewAngle(gray, w, h, opts) {
+    if (!gray || w < 80 || h < 80) return 0;
+    var thr = (opts && opts.darkThreshold) || 170;
+    // Шаг выборки: на больших фото до ~700px по длинной стороне, чтобы
+    // перебор углов был быстрым; на небольших — каждый пиксель.
+    var step = Math.max(1, Math.ceil(Math.max(w, h) / 700));
+    var pts = [];
+    for (var y = 0; y < h; y += step) {
+      var row = y * w, dy = y - h / 2;
+      for (var x = 0; x < w; x += step) {
+        var v = gray[row + x];
+        if (v >= thr) continue;
+        pts.push(x - w / 2, dy, (thr - v) / Math.max(1, thr - 20));
+      }
+    }
+    if (pts.length < 300 * 3) return 0; // мало тёмных точек — не гадаем
+    var span = Math.min(4096, Math.ceil(Math.sqrt(w * w + h * h)) + 6);
+    var half = span / 2;
+    var hist = new Float64Array(span);
+    // Взвешенная (по темноте) билинейная проекция на ось X: сумма квадратов
+    // корзин максимальна, когда столбцы/линии становятся строго вертикальны.
+    function score(deg) {
+      var rad = deg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+      hist.fill(0);
+      for (var i = 0; i < pts.length; i += 3) {
+        var X = pts[i] * c - pts[i + 1] * s + half;
+        var i0 = Math.floor(X), f = X - i0;
+        if (i0 >= 0 && i0 + 1 < span) {
+          hist[i0] += pts[i + 2] * (1 - f);
+          hist[i0 + 1] += pts[i + 2] * f;
+        }
+      }
+      var sc = 0;
+      for (var j = 0; j < span; j++) sc += hist[j] * hist[j];
+      return sc;
+    }
+    var base = score(0);
+    if (!base) return 0;
+    var bestA = 0, bestS = base;
+    for (var a = -5; a <= 5.001; a += 0.5) {
+      if (Math.abs(a) < 0.01) continue;
+      var sc = score(a);
+      if (sc > bestS) { bestS = sc; bestA = a; }
+    }
+    for (var d = -0.375; d <= 0.376; d += 0.125) {
+      var a2 = Math.round((bestA + d) * 1000) / 1000;
+      if (Math.abs(a2) < 0.01) continue;
+      var s2 = score(a2);
+      if (s2 > bestS) { bestS = s2; bestA = a2; }
+    }
+    // Небольшой выигрыш от наклона — считаем лист ровным, чтобы не портить
+    // координаты ячеек лишним поворотом.
+    if (bestS < base * 1.04) return 0;
+    if (Math.abs(bestA) < 0.3) return 0;
+    return Math.round(bestA * 1000) / 1000;
+  }
+  // Поворот серого изображения на angleDeg вокруг центра (обратная выборка).
+  // Координаты результата: dest = R(angle) * (src - C) + C.
+  function rotateGray(gray, w, h, angleDeg) {
+    if (!gray || !w || !h || !angleDeg) return gray;
+    var rad = angleDeg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+    var cx = w / 2, cy = h / 2;
+    var out = new Uint8Array(w * h);
+    out.fill(255);
+    for (var y = 0; y < h; y++) {
+      var dy = y - cy, row = y * w;
+      for (var x = 0; x < w; x++) {
+        var dx = x - cx;
+        var sx = Math.round(cx + dx * c + dy * s);
+        var sy = Math.round(cy - dx * s + dy * c);
+        if (sx >= 0 && sx < w && sy >= 0 && sy < h) out[row + x] = gray[sy * w + sx];
+      }
+    }
+    return out;
+  }
+  function rotatePoint(x, y, w, h, angleDeg) {
+    if (!angleDeg) return { x: x, y: y };
+    var rad = angleDeg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+    var dx = x - w / 2, dy = y - h / 2;
+    return { x: w / 2 + dx * c - dy * s, y: h / 2 + dx * s + dy * c };
+  }
+  // Прямоугольник ячейки из выпрямленных координат обратно в координаты
+  // исходного (обработанного) изображения — для кропа и привязки слов ML Kit.
+  function unskewRect(rect, w, h, angleDeg) {
+    if (!rect || !angleDeg) return rect;
+    var rad = angleDeg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+    var cx = w / 2, cy = h / 2;
+    var xs = [rect.x0, rect.x1, rect.x0, rect.x1], ys = [rect.y0, rect.y0, rect.y1, rect.y1];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (var i = 0; i < 4; i++) {
+      var dx = xs[i] - cx, dy = ys[i] - cy;
+      var px = cx + dx * c + dy * s;
+      var py = cy - dx * s + dy * c;
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+    return {
+      x0: Math.max(0, Math.floor(minX)), y0: Math.max(0, Math.floor(minY)),
+      x1: Math.min(w - 1, Math.ceil(maxX)), y1: Math.min(h - 1, Math.ceil(maxY))
+    };
+  }
   // Вертикальные линии-разделители столбцов по всей высоте таблицы.
   // Возвращает [{x0, x1, center}] слева направо; при ненадёжном результате — [].
   function findVerticalSeparators(gray, w, h, opts) {
@@ -1236,10 +1947,19 @@
   // Нарезка таблицы по сетке ячеек: строки × столбцы. Горизонтальные линии
   // ищутся по всей высоте листа (от Y=0), верхние строки не теряются.
   function buildTableCells(gray, w, h, opts) {
-    var res = { ok: false, rows: [], separators: [], columns: [], reason: "" };
+    var res = { ok: false, rows: [], separators: [], columns: [], reason: "", deskewAngle: 0 };
     if (!gray || !w || !h) { res.reason = "bad-input"; return res; }
     var thr = (opts && opts.threshold) || 150;
-    var seps = findVerticalSeparators(gray, w, h, opts);
+    // Перед поиском вертикальных разделителей компенсируем небольшой наклон
+    // листа: анализ идёт по выпрямленной копии, координаты ячеек возвращаются
+    // в систему исходного изображения (для кропа и привязки слов ML Kit).
+    var angle = 0;
+    if (!(opts && opts.deskew === false)) {
+      angle = (opts && typeof opts.deskewAngle === "number") ? opts.deskewAngle : detectDeskewAngle(gray, w, h, opts);
+    }
+    var work = angle ? rotateGray(gray, w, h, angle) : gray;
+    res.deskewAngle = angle;
+    var seps = findVerticalSeparators(work, w, h, opts);
     if (seps.length < 2) { res.reason = "no-columns"; return res; }
     res.separators = seps;
     var cols = [];
@@ -1255,7 +1975,7 @@
     var hlines = [];
     for (var y = 0; y < h; y++) {
       var dark = 0;
-      for (var x = xL; x <= xR; x++) if (gray[y * w + x] < thr) dark++;
+      for (var x = xL; x <= xR; x++) if (work[y * w + x] < thr) dark++;
       if (dark / tableW > 0.5) hlines.push(y);
     }
     var hg = [], cur = null;
@@ -1267,7 +1987,7 @@
     var bands = [];
     var tableTop = hg.length ? hg[0].y0 : 0;
     if (tableTop > 6) {
-      splitCellBands(gray, w, h, xL, xR, 0, tableTop, { darkThreshold: thr, seps: seps }).forEach(function (b) {
+      splitCellBands(work, w, h, xL, xR, 0, tableTop, { darkThreshold: thr, seps: seps }).forEach(function (b) {
         bands.push({ y0: b.y0, y1: b.y1, top: true });
       });
     }
@@ -1280,7 +2000,7 @@
       // Горизонтальных линий почти нет — ищем строки по тексту, не теряя
       // верхнюю часть листа (сканируем ниже верхней линии до конца).
       var fromY = hg.length ? hg[0].y1 + 1 : 0;
-      splitCellBands(gray, w, h, xL, xR, fromY, h, { darkThreshold: thr, seps: seps }).forEach(function (b) {
+      splitCellBands(work, w, h, xL, xR, fromY, h, { darkThreshold: thr, seps: seps }).forEach(function (b) {
         bands.push({ y0: b.y0, y1: b.y1 });
       });
     }
@@ -1297,10 +2017,16 @@
         if (rx1 - rx0 < 4) { cells.push(null); return; }
         var dark = 0;
         for (var yy = ry0; yy < ry1; yy++) {
-          for (var xx = rx0; xx < rx1; xx++) if (gray[yy * w + xx] < 150) dark++;
+          for (var xx = rx0; xx < rx1; xx++) if (work[yy * w + xx] < 150) dark++;
         }
         var area = (ry1 - ry0) * (rx1 - rx0);
-        cells.push({ x0: rx0, y0: ry0, x1: rx1, y1: ry1, empty: dark < Math.max(3, Math.round(area * 0.0015)) });
+        var skewRect = { x0: rx0, y0: ry0, x1: rx1, y1: ry1 };
+        var origRect = angle ? unskewRect(skewRect, w, h, angle) : skewRect;
+        cells.push({
+          x0: origRect.x0, y0: origRect.y0, x1: origRect.x1, y1: origRect.y1,
+          skewRect: angle ? skewRect : null,
+          empty: dark < Math.max(3, Math.round(area * 0.0015))
+        });
       });
       rows.push({ cells: cells });
     });
@@ -1370,14 +2096,13 @@
       img.onload = function () {
         try {
           var w0 = img.naturalWidth || 1, h0 = img.naturalHeight || 1;
-          var scale = 1;
-          if (w0 < 1600) scale = Math.min(2, 1800 / w0);
-          var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+          // Изображение уже подготовлено makeProcessedBlob (мелкое увеличено).
+          // Повторно не масштабируем: координаты сетки должны совпадать с
+          // координатами слов ML Kit на том же обработанном изображении.
+          var w = Math.max(1, w0), h = Math.max(1, h0);
           var c = document.createElement("canvas");
           c.width = w; c.height = h;
           var ctx = c.getContext("2d");
-          ctx.imageSmoothingEnabled = true;
-          if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
           ctx.drawImage(img, 0, 0, w, h);
           var d = ctx.getImageData(0, 0, w, h).data;
           c.width = 0; c.height = 0;
@@ -1435,29 +2160,71 @@
       }, "image/png");
     });
   }
+  // Tesseract: распознаём каждую непустую ячейку отдельно, но храним всю
+  // матрицу строки, включая пустые ячейки, чтобы «Оконч.» не переезжало
+  // в «Явку». Возвращаем и текст, и structured-записи с rect/confidence.
   function recognizeCellGrid(w, job, runId) {
     var grid = job.grid, gray = job.gray, gw = job.w, gh = job.h;
     var rows = grid.rows || [];
     var totalRows = rows.length;
-    var lines = [], words = [];
+    var rowResults = [];
     var rIdx = 0;
+    function finishGrid() {
+      var lastCol = -1;
+      rowResults.forEach(function (rr) {
+        for (var i = 0; i < rr.texts.length; i++) if (rr.texts[i]) lastCol = Math.max(lastCol, i);
+      });
+      if (lastCol < 0) lastCol = 0;
+      var nCols = grid.columns ? grid.columns.length : (rowResults[0] ? rowResults[0].cells.length : 0);
+      nCols = Math.min(Math.max(1, lastCol + 1), Math.max(1, nCols));
+      var lines = [], structured = [], words = [];
+      rowResults.forEach(function (rr) {
+        var cellsTxt = [], metas = [], hasText = false;
+        for (var i = 0; i < nCols; i++) {
+          var t = rr.texts[i] || "";
+          var c = rr.cells[i] || null;
+          var wl = rr.wordLists[i] || [];
+          cellsTxt.push(t);
+          if (t) hasText = true;
+          metas.push({
+            text: t, confidence: rr.confs[i] == null ? null : rr.confs[i],
+            rect: c ? { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 } : null, empty: !t
+          });
+          if (t) {
+            if (wl.length) {
+              wl.forEach(function (wd) { words.push({ text: wd.text, confidence: wd.confidence }); });
+            } else if (rr.confs[i] != null) {
+              t.split(/\s+/).forEach(function (tok) {
+                if (tok) words.push({ text: tok, confidence: rr.confs[i] });
+              });
+            }
+          }
+        }
+        if (!hasText) return;
+        var line = cellsTxt.join(" | ");
+        lines.push(line);
+        structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: gw, h: gh } } });
+      });
+      return { engine: "tesseract", res: { text: lines.join("\n"), words: words }, structured: structured };
+    }
     function nextRow() {
-      if (rIdx >= totalRows) return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
+      if (rIdx >= totalRows) return Promise.resolve(finishGrid());
       if (runId !== state.runId) return Promise.resolve(null);
       var row = rows[rIdx];
       var cells = row.cells || [];
-      var cIdx = 0, texts = [], rowNo = rIdx + 1;
+      var cIdx = 0, texts = [], confs = [], wordLists = [], rowNo = rIdx + 1;
       function nextCell() {
         if (runId !== state.runId) return Promise.resolve(null);
         if (cIdx >= cells.length) {
-          var line = texts.filter(function (t) { return t; }).join(" | ");
-          if (line && !isHeaderRowText(line)) lines.push(line);
+          rowResults.push({ texts: texts, confs: confs, wordLists: wordLists, cells: cells });
           rIdx++;
           bumpWatchdog();
           return nextRow();
         }
         var cell = cells[cIdx];
+        var ci = cIdx;
         cIdx++;
+        texts[ci] = ""; confs[ci] = null; wordLists[ci] = [];
         if (!cell || cell.empty) return nextCell();
         state.progress = "Строка " + rowNo + " из " + totalRows + ", ячейка " + cIdx + " из " + cells.length + "…";
         state.progressPct = Math.round(20 + 75 * ((rIdx + (cIdx / Math.max(1, cells.length))) / Math.max(1, totalRows)));
@@ -1469,13 +2236,18 @@
         return ocrStripCanvas(w, { canvas: canvas }).then(function (res) {
           try { canvas.width = 0; canvas.height = 0; } catch (e) { }
           if (runId !== state.runId) return null;
-          var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
-          if (t) texts.push(t);
-          if (res && res.data && res.data.words) {
-            (res.data.words || []).forEach(function (wd) {
-              if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
-            });
-          }
+          var data = (res && res.data) || {};
+          var t = data.text ? String(data.text).replace(/\s+/g, " ").trim() : "";
+          texts[ci] = t;
+          var minConf = null;
+          (data.words || []).forEach(function (wd) {
+            if (!wd || !wd.text) return;
+            var c = Number(wd.confidence);
+            if (!isFinite(c)) return;
+            minConf = minConf == null ? c : Math.min(minConf, c);
+            wordLists[ci].push({ text: String(wd.text), confidence: c });
+          });
+          confs[ci] = minConf;
           bumpWatchdog();
           return nextCell();
         });
@@ -1483,6 +2255,123 @@
       return nextCell();
     }
     return nextRow();
+  }
+  // Приводит box из ML Kit ({left, top, right, bottom}) или другой формы
+  // ({x0,y0,x1,y1} / {x,y,width,height}) к единому виду.
+  function normalizeBox(b) {
+    if (!b || typeof b !== "object") return null;
+    var l, t, r, bot;
+    if (b.left != null && b.top != null && b.right != null && b.bottom != null) {
+      l = Number(b.left); t = Number(b.top); r = Number(b.right); bot = Number(b.bottom);
+    } else if (b.x0 != null && b.y0 != null && b.x1 != null && b.y1 != null) {
+      l = Number(b.x0); t = Number(b.y0); r = Number(b.x1); bot = Number(b.y1);
+    } else if (b.x != null && b.y != null && b.width != null && b.height != null) {
+      l = Number(b.x); t = Number(b.y); r = l + Number(b.width); bot = t + Number(b.height);
+    } else return null;
+    if (![l, t, r, bot].every(isFinite)) return null;
+    if (r < l) { var tmp = l; l = r; r = tmp; }
+    if (bot < t) { var tmp2 = t; t = bot; bot = tmp2; }
+    return { left: l, top: t, right: r, bottom: bot };
+  }
+  // ML Kit: слова с координатами box раскладываются по той же сетке ячеек,
+  // что и у Tesseract (та же нарезка обработанного изображения). Пустые
+  // ячейки сохраняются; хвостовые пустые колонки отбрасываются по всем строкам.
+  function buildMlKitEntries(res, job) {
+    if (!job || job.mode !== "cells" || !job.grid || !Array.isArray(job.grid.rows) || !job.grid.rows.length) return null;
+    var grid = job.grid, rows = grid.rows, jw = Number(job.w) || 0, jh = Number(job.h) || 0;
+    if (!jw || !jh) return null;
+    var allWords = nativeWordsFromResult(res);
+    if (!allWords.length) return null;
+    var hasBox = allWords.some(function (w) { return !!normalizeBox(w && w.box); });
+    if (!hasBox) return null;
+    var rw = Number(res && res.width) || jw, rh = Number(res && res.height) || jh;
+    if (!rw || !rh) return null;
+    var kx = jw / rw, ky = jh / rh;
+    var angle = Number(grid.deskewAngle) || 0;
+    var rowMaps = rows.map(function (row) {
+      var cells = row.cells || [];
+      var rects = cells.map(function (c) {
+        if (!c) return null;
+        return c.skewRect || { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
+      });
+      var valid = rects.filter(Boolean);
+      var bounds = valid.length ? {
+        x0: Math.min.apply(null, valid.map(function (r) { return r.x0; })),
+        x1: Math.max.apply(null, valid.map(function (r) { return r.x1; })),
+        y0: Math.min.apply(null, valid.map(function (r) { return r.y0; })),
+        y1: Math.max.apply(null, valid.map(function (r) { return r.y1; }))
+      } : null;
+      return {
+        cells: cells, rects: rects, bounds: bounds,
+        texts: cells.map(function () { return []; }), confs: cells.map(function () { return []; })
+      };
+    });
+    var wordsOut = [];
+    allWords.forEach(function (w) {
+      var text = w && w.text != null ? String(w.text).trim() : "";
+      if (!text) return;
+      var box = normalizeBox(w.box);
+      var conf = (typeof w.confidence === "number" && isFinite(w.confidence)) ? w.confidence : null;
+      if (conf != null) wordsOut.push({ text: text, confidence: conf, box: box });
+      else wordsOut.push({ text: text, box: box });
+      if (!box) return;
+      var px = ((box.left + box.right) / 2) * kx, py = ((box.top + box.bottom) / 2) * ky;
+      if (angle) { var p = rotatePoint(px, py, jw, jh, angle); px = p.x; py = p.y; }
+      var best = null, bestDy = Infinity;
+      for (var ri = 0; ri < rowMaps.length; ri++) {
+        var rm = rowMaps[ri];
+        if (!rm.bounds) continue;
+        var bh = rm.bounds.y1 - rm.bounds.y0;
+        var tolY = Math.max(4, bh * 0.35);
+        if (py < rm.bounds.y0 - tolY || py > rm.bounds.y1 + tolY) continue;
+        var dy = Math.abs(py - (rm.bounds.y0 + rm.bounds.y1) / 2);
+        if (dy < bestDy) { bestDy = dy; best = rm; }
+      }
+      if (!best) return;
+      var ci = -1, bestDx = Infinity;
+      for (var c2 = 0; c2 < best.rects.length; c2++) {
+        var rr = best.rects[c2];
+        if (!rr) continue;
+        if (px >= rr.x0 - 6 && px <= rr.x1 + 6) { ci = c2; break; }
+        var dx = px < rr.x0 ? rr.x0 - px : (px > rr.x1 ? px - rr.x1 : 0);
+        if (dx < bestDx) { bestDx = dx; ci = c2; }
+      }
+      if (ci < 0) return;
+      best.texts[ci].push(text);
+      if (conf != null) best.confs[ci].push(conf);
+    });
+    var assigned = 0;
+    rowMaps.forEach(function (rm) { rm.texts.forEach(function (arr) { if (arr.length) assigned++; }); });
+    if (!assigned) return null;
+    var lastCol = -1;
+    rowMaps.forEach(function (rm) {
+      for (var i = 0; i < rm.texts.length; i++) if (rm.texts[i].length) lastCol = Math.max(lastCol, i);
+    });
+    if (lastCol < 0) return null;
+    var nCols = grid.columns ? Math.min(lastCol + 1, grid.columns.length) : lastCol + 1;
+    if (!nCols) nCols = lastCol + 1;
+    var lines = [], structured = [];
+    rowMaps.forEach(function (rm) {
+      var cellsTxt = [], metas = [], hasText = false;
+      for (var i = 0; i < nCols; i++) {
+        var arr = rm.texts[i] || [];
+        var t = arr.join(" ").replace(/\s+/g, " ").trim();
+        cellsTxt.push(t);
+        if (t) hasText = true;
+        var conf = (rm.confs[i] && rm.confs[i].length) ? Math.min.apply(null, rm.confs[i]) : null;
+        var c = rm.cells[i] || null;
+        metas.push({
+          text: t, confidence: conf,
+          rect: c ? { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 } : null, empty: !t
+        });
+      }
+      if (!hasText) return;
+      var line = cellsTxt.join(" | ");
+      lines.push(line);
+      structured.push({ raw: line, cells: cellsTxt, meta: { cells: metas, frame: { w: jw, h: jh } } });
+    });
+    if (!structured.length) return null;
+    return { text: lines.join("\n"), structured: structured, words: wordsOut };
   }
   function buildRowStripsFromData(previewData) {
     return new Promise(function (resolve, reject) {
@@ -1674,6 +2563,9 @@
     if (state.busy || !state.previewData || state.mode === "paste") return;
     state.busy = true; state.error = ""; state.stage = "ocr";
     state.progress = "Подготовка изображения…"; state.progressPct = 5;
+    state.cropSourceData = ""; state.cropCanvas = null;
+    state.monthInfo = null; state.statementTotal = null; state.totalCheck = null;
+    state.deskewAngle = 0;
     var runId = ++state.runId;
     var native = (forceEngine === "tesseract") ? null : getNativeOcr();
     state.engine = native ? "mlkit" : "tesseract";
@@ -1684,67 +2576,75 @@
     makeProcessedBlob(state.previewData).then(function (blob) {
       if (runId !== state.runId) return null;
       bumpWatchdog();
-      if (native) {
-        state.progress = "Распознавание текста (ML Kit, офлайн)…"; state.progressPct = 35; updateProgressDom();
-        return blobToDataURL(blob).then(function (dataUrl) {
-          if (runId !== state.runId) return null;
-          bumpWatchdog();
-          return native.recognize({ image: dataUrl }).then(function (res) {
-            return { engine: "mlkit", res: res || {} };
+      // Обработанное изображение — единый источник для OCR (ML Kit / Tesseract),
+      // для нарезки ячеек и для кропов рядом с полями.
+      return blobToDataURL(blob).then(function (dataUrl) {
+        if (runId !== state.runId) return null;
+        state.cropSourceData = dataUrl;
+        if (native) {
+          state.progress = "Распознавание текста (ML Kit, офлайн)…"; state.progressPct = 35; updateProgressDom();
+          // Та же сетка ячеек, что и для Tesseract; при неуверенных разделителях
+          // job не нужен — останется обычный текст ML Kit.
+          var gridPromise = buildTableJobFromData(dataUrl).catch(function () { return null; });
+          return Promise.all([native.recognize({ image: dataUrl }), gridPromise]).then(function (arr) {
+            return { engine: "mlkit", res: arr[0] || {}, job: arr[1] || null };
           });
-        });
-      }
-      state.ocrUrl = URL.createObjectURL(blob);
-      state.progress = "Распознавание таблицы по ячейкам (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
-      return buildTableJobFromData(state.previewData).then(function (job) {
-        if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
-        bumpWatchdog();
-        return getWorker().then(function (w) {
+        }
+        state.ocrUrl = URL.createObjectURL(blob);
+        state.progress = "Распознавание таблицы по ячейкам (локальный Tesseract)…"; state.progressPct = 18; updateProgressDom();
+        return buildTableJobFromData(dataUrl).then(function (job) {
           if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
           bumpWatchdog();
-          var hasStrips = job && job.mode === "strips" && job.strips.length > 0;
-          if (!job || (job.mode === "strips" && !hasStrips)) {
-            // Таблица не найдена — читаем лист целиком, как раньше
-            var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
-            return Promise.resolve(setPage).then(function () {
-              return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
-            }).then(function (res) {
-              return { engine: "tesseract", res: (res && res.data) || {} };
-            });
-          }
-          // PSM 7: одиночная строка/ячейка текста; читаем строго по одной
-          var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
-          return Promise.resolve(setP).then(function () {
-            if (job.mode === "cells") return recognizeCellGrid(w, job, runId);
-            var strips = job.strips;
-            var lines = [], words = [], idx = 0;
-            function nextStrip() {
-              if (idx >= strips.length) {
-                releaseStrips(strips);
-                return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
-              }
-              if (runId !== state.runId) { releaseStrips(strips); return Promise.resolve(null); }
-              var st = strips[idx];
-              var runIdx = idx;
-              idx++;
-              state.progress = "Распознавание строки " + idx + " из " + strips.length + "…";
-              state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
-              updateProgressDom();
-              bumpWatchdog();
-              return ocrStripCanvas(w, st).then(function (res) {
-                strips[runIdx] = null;
-                var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
-                if (t && !isHeaderRowText(t)) lines.push(t);
-                if (res && res.data && res.data.words) {
-                  (res.data.words || []).forEach(function (wd) {
-                    if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
-                  });
-                }
-                bumpWatchdog();
-                return nextStrip();
+          return getWorker().then(function (w) {
+            if (runId !== state.runId) { if (job && job.mode === "strips") releaseStrips(job.strips); return null; }
+            bumpWatchdog();
+            var hasStrips = job && job.mode === "strips" && job.strips.length > 0;
+            if (!job || (job.mode === "strips" && !hasStrips)) {
+              // Таблица не найдена — читаем лист целиком, как раньше
+              var setPage = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "6" }) : null;
+              return Promise.resolve(setPage).then(function () {
+                return w.recognize(state.ocrUrl, {}, { text: true, blocks: false, hocr: false, tsv: false });
+              }).then(function (res) {
+                return { engine: "tesseract", res: (res && res.data) || {} };
               });
             }
-            return nextStrip();
+            // PSM 7: одиночная строка/ячейка текста; читаем строго по одной
+            var setP = w.setParameters ? w.setParameters({ tessedit_pageseg_mode: "7", preserve_interword_spaces: "1" }) : null;
+            return Promise.resolve(setP).then(function () {
+              if (job.mode === "cells") {
+                state.deskewAngle = Number(job.grid && job.grid.deskewAngle) || 0;
+                return recognizeCellGrid(w, job, runId);
+              }
+              var strips = job.strips;
+              var lines = [], words = [], idx = 0;
+              function nextStrip() {
+                if (idx >= strips.length) {
+                  releaseStrips(strips);
+                  return Promise.resolve({ engine: "tesseract", res: { text: lines.join("\n"), words: words } });
+                }
+                if (runId !== state.runId) { releaseStrips(strips); return Promise.resolve(null); }
+                var st = strips[idx];
+                var runIdx = idx;
+                idx++;
+                state.progress = "Распознавание строки " + idx + " из " + strips.length + "…";
+                state.progressPct = Math.round(20 + 75 * (runIdx / strips.length));
+                updateProgressDom();
+                bumpWatchdog();
+                return ocrStripCanvas(w, st).then(function (res) {
+                  strips[runIdx] = null;
+                  var t = (res && res.data && res.data.text) ? String(res.data.text).replace(/\s+/g, " ").trim() : "";
+                  if (t && !isHeaderRowText(t)) lines.push(t);
+                  if (res && res.data && res.data.words) {
+                    (res.data.words || []).forEach(function (wd) {
+                      if (wd && wd.text) words.push({ text: wd.text, confidence: wd.confidence });
+                    });
+                  }
+                  bumpWatchdog();
+                  return nextStrip();
+                });
+              }
+              return nextStrip();
+            });
           });
         });
       });
@@ -1756,10 +2656,27 @@
       var res = out.res || {};
       var text = out.engine === "mlkit" ? nativeTextFromResult(res) : (res.text || "");
       var words = out.engine === "mlkit" ? nativeWordsFromResult(res) : (res.words || []);
+      var structured = (out.engine === "tesseract" && out.structured && out.structured.length) ? out.structured : null;
+      if (out.engine === "mlkit") {
+        // Единая сетка ячеек + координаты box слов ML Kit: слова
+        // раскладываются по ячейкам, пустые ячейки не удаляются.
+        var gridJob = out.job && out.job.mode === "cells" ? out.job : null;
+        var built = buildMlKitEntries(res, gridJob);
+        if (built && built.structured && built.structured.length) {
+          structured = built.structured;
+          text = built.text;
+          words = built.words;
+        }
+      }
       state.engine = out.engine;
       state.text = String(text || "");
       state.rawEngineText = state.text;
-      state.records = parseOcrText(state.text, words, state.fallbackMonth || currentMonth());
+      var fallback = state.fallbackMonth || currentMonth();
+      state.records = parseOcrText(state.text, words, fallback, structured);
+      var meta = lastParseMeta || {};
+      state.monthInfo = meta.monthInfo || null;
+      state.statementTotal = meta.statementTotal || null;
+      state.totalCheck = meta.totalCheck || null;
       state.stage = "review";
       if (!state.text.trim()) state.error = "Текст не распознан. Попробуйте другое фото, поверните его или вставьте текст выписки вручную.";
       else if (!state.records.length) state.error = "Текст распознан, но строк выписки не найдено. Проверьте сырой текст и качество фото.";
@@ -1772,6 +2689,7 @@
       state.busy = false;
       state.stage = "review";
       state.records = [];
+      state.monthInfo = null; state.statementTotal = null; state.totalCheck = null;
       var prefix = (state.engine === "mlkit") ? "Ошибка ML Kit: " : "Ошибка распознавания: ";
       state.error = prefix + (err && err.message ? err.message : err);
       render();
@@ -1805,7 +2723,12 @@
     state.engine = "paste";
     state.text = raw;
     state.rawEngineText = raw;
+    state.cropSourceData = ""; state.cropCanvas = null; state.deskewAngle = 0;
     state.records = parseStatementText(raw, [], state.fallbackMonth || currentMonth());
+    var meta = lastParseMeta || {};
+    state.monthInfo = meta.monthInfo || null;
+    state.statementTotal = meta.statementTotal || null;
+    state.totalCheck = meta.totalCheck || null;
     state.error = "";
     state.pasteError = "";
     state.diff = null;
@@ -1887,6 +2810,12 @@
     state.previewData = "";
     state.sourceData = "";
     state.originalData = "";
+    state.cropSourceData = "";
+    state.cropCanvas = null;
+    state.monthInfo = null;
+    state.statementTotal = null;
+    state.totalCheck = null;
+    state.deskewAngle = 0;
     state.boundsInfo = null;
     state.showOriginal = false;
     state.rotation = 0;
@@ -1940,6 +2869,15 @@
   }
   function render() {
     var el = ensureOverlay();
+    // Одно изображение-источник для кропов: то же обработанное фото, что ушло
+    // в OCR (координаты ячеек и кропов совпадают). CSS-переменная на оверлее,
+    // чтобы не дублировать dataURL в каждой карточке.
+    try {
+      if (el && el.style && el.style.setProperty) {
+        if (state.cropSourceData) el.style.setProperty("--ocr-crop-src", 'url("' + state.cropSourceData + '")');
+        else if (el.style.removeProperty) el.style.removeProperty("--ocr-crop-src");
+      }
+    } catch (e) { }
     el.innerHTML = renderOverlay();
   }
   function updateProgressDom() {
@@ -2052,10 +2990,164 @@
       '</div>';
   }
   function fieldClass(r, field) {
+    if (!r) return "";
+    if (field === "totalHours") {
+      if (!r.hasTotal) return "";
+      if (r.totalError == null) evaluateTotal(r);
+      if (r.totalError) return " ocr-invalid";
+      if (r.totalSuspect) return " ocr-suspect";
+      return "";
+    }
     if ((r.kind || "shift") !== "shift" && field !== "date") return "";
     if (r.errors && r.errors[field]) return " ocr-invalid";
     if (r.suspect && r.suspect[field]) return " ocr-suspect";
     return "";
+  }
+  function fieldLabelClass(r, field) {
+    var base = "";
+    if (field === "route") base = "ocr-shift-field";
+    else if (field === "reportTime" || field === "handoverTime" || field === "reportPlace" || field === "handoverPlace") base = "ocr-shift-field ocr-clear";
+    return (base + fieldClass(r, field)).trim();
+  }
+  // Кроп обработанного фото рядом с проблемным полем: координаты ячейки —
+  // из сетки OCR, изображение — то же, что ушло в движок (без второго фото).
+  function cropBoxFor(r, field) {
+    if (!r || !r.cropRects || !state.cropSourceData) return null;
+    var rc = r.cropRects[field];
+    if (!rc) return null;
+    var fw = Number(r.cropFrame && r.cropFrame.w) || 0, fh = Number(r.cropFrame && r.cropFrame.h) || 0;
+    if (!(fw > 0) || !(fh > 0)) return null;
+    var x0 = Math.max(0, Math.min(fw, Number(rc.x0) || 0));
+    var y0 = Math.max(0, Math.min(fh, Number(rc.y0) || 0));
+    var x1 = Math.max(x0, Math.min(fw, Number(rc.x1) || 0));
+    var y1 = Math.max(y0, Math.min(fh, Number(rc.y1) || 0));
+    var w = x1 - x0, h = y1 - y0;
+    if (!(w > 0) || !(h > 0)) return null;
+    var bgW = fw / w * 100, bgH = fh / h * 100;
+    var posX = fw > w ? (x0 / (fw - w) * 100) : 0;
+    var posY = fh > h ? (y0 / (fh - h) * 100) : 0;
+    return {
+      aspect: Math.round(w * 100) / 100 + " / " + Math.round(h * 100) / 100,
+      size: (Math.round(bgW * 100) / 100) + "% " + (Math.round(bgH * 100) / 100) + "%",
+      pos: (Math.round(posX * 100) / 100) + "% " + (Math.round(posY * 100) / 100) + "%"
+    };
+  }
+  function applyCropBox(node, r, field) {
+    var box = cropBoxFor(r, field);
+    if (!node || !node.style || !box) return null;
+    node.style.aspectRatio = box.aspect;
+    node.style.backgroundSize = box.size;
+    node.style.backgroundPosition = box.pos;
+    return box;
+  }
+  function fieldCropHtml(r, field) {
+    if (!fieldBlocked(r, field)) return "";
+    var box = cropBoxFor(r, field);
+    if (!box) return "";
+    return '<div class="ocr-crop" data-ocr-crop="' + field + '" title="Фрагмент исходного фото: сверьте значение" style="aspect-ratio:' + box.aspect + ';background-size:' + box.size + ';background-position:' + box.pos + '"></div>';
+  }
+  function verifyButtonHtml(r, field) {
+    if (!fieldNeedsVerify(r, field)) return "";
+    return '<button type="button" class="ocr-verify" data-ocr-verify="' + field + '" data-id="' + esc(r.id) + '" title="Отметить, что значение сверено с фото или выпиской">✓ Верно</button>';
+  }
+  function totalCheckClass(r) {
+    if (!r || !r.hasTotal) return " is-empty";
+    if (r.totalError == null || !r.totalCheck) evaluateTotal(r);
+    var st = r.totalCheck ? r.totalCheck.status : "";
+    if (st === "ok") return " ok";
+    if (st === "mismatch" || st === "invalid") return " bad";
+    return " warn";
+  }
+  // Пояснение матсверки строки: (Оконч. − Начало) vs «Всего». Ничего не
+  // автоправляем — показываем расчёт, дельту и что проверить вручную.
+  function totalCheckInner(r) {
+    if (!r || !r.hasTotal) return "";
+    if (!r.totalCheck && r.totalError == null) evaluateTotal(r);
+    var ck = r.totalCheck || {};
+    var kind = r.kind || "shift";
+    var stated = r.totalHours == null ? "" : String(r.totalHours).trim();
+    var html = "";
+    if (kind !== "shift") {
+      if (ck.status === "ok") html = '<span class="ocr-ok-mark">✓</span> «' + esc(kindLabel(kind)) + '»: часы не начисляются, «Всего» ' + esc(stated || "0,00") + ' — верно.';
+      else if (ck.status === "invalid") html = '<span class="ocr-bad-mark">≠</span> «Всего» заполнено не по формату часов (пример: 0,00 или «-»).';
+      else html = '<span class="ocr-bad-mark">≠</span> «' + esc(kindLabel(kind)) + '»: указано «Всего» ' + esc(stated || "—") + ', а должно быть 0,00 или «-». Исправьте вручную.';
+    } else {
+      var comp = ck.computed != null ? fmtHundredths(ck.computed) : "";
+      var formula = comp ? "(Оконч. − Начало) = " + comp + " ч" : "";
+      if (ck.status === "ok") {
+        html = '<span class="ocr-ok-mark">✓</span> ' + formula + ', «Всего» = ' + esc(stated) + ' ч — сходится.';
+      } else if (ck.status === "mismatch") {
+        html = '<span class="ocr-bad-mark">≠</span> ' + formula + ', «Всего» = ' + esc(stated) + ' ч · расхождение ' +
+          fmtHundredths(Math.abs(ck.delta || 0)) + ' ч. Значение не исправляется автоматически — сверьте по фото и исправьте вручную.';
+      } else if (ck.status === "invalid") {
+        html = '<span class="ocr-bad-mark">≠</span> «Всего» заполнено не по формату часов (пример: 8,48)' + (formula ? ' · ' + formula : '') + '.';
+      } else if (ck.status === "missing") {
+        html = '«Всего» не заполнено' + (formula ? ' · ' + formula : '') + '. Впишите значение из выписки, если оно есть.';
+      } else {
+        html = 'Недостаточно данных для сверки: укажите «Явку» и «Сдачу» (расчёт (Оконч. − Начало) невозможен)' +
+          (stated ? ', «Всего» = ' + esc(stated) + ' ч' : '') + '.';
+      }
+    }
+    if (r.totalSuspect && !r.totalError) {
+      html += (html ? " " : "") + '<span class="ocr-suspect-note">Низкая уверенность распознавания «Всего» — сверьте по фото и нажмите «Верно».</span>';
+    }
+    return html;
+  }
+  function monthInfoHtml() {
+    var mi = state.monthInfo;
+    if (!mi || !mi.month) return "";
+    var label = monthLabelRu(mi.month);
+    if (mi.source === "header") {
+      return '<div class="ocr-month ocr-month-ok" data-ocr-month="' + esc(mi.month) + '" data-ocr-month-source="header">' +
+        '<b>Месяц выписки: ' + esc(label) + '</b>' +
+        (mi.raw ? ' · из шапки: «' + esc(mi.raw) + '»' : '') +
+        (mi.mismatch ? ' · <span class="ocr-month-warn">не совпадает с текущим месяцем графика (' + esc(monthLabelRu(mi.fallback)) + ')</span>' : '') +
+        '</div>';
+    }
+    return '<div class="ocr-month ocr-month-warn" data-ocr-month="' + esc(mi.month) + '" data-ocr-month-source="fallback">' +
+      '<b>Месяц выписки: ' + esc(label) + '</b> · <span class="ocr-month-warn">в тексте не найдена шапка с месяцем и годом (например, «Октябрь 2026») — месяц подставлен по текущей дате. ' +
+      'Проверьте даты: строки без полной даты могут попасть не в тот месяц.</span></div>';
+  }
+  function totalSummaryInner() {
+    var recs = state.records || [];
+    var st = state.statementTotal;
+    var sumAll = 0, filled = 0, totalRows = 0;
+    recs.forEach(function (r) {
+      if (!r || !r.hasTotal) return;
+      totalRows++;
+      var h = parseHundredths(r.totalHours);
+      if (h != null) { sumAll += h; filled++; }
+    });
+    var hint = '<div class="ocr-total-hint">Матсверка «Всего» и «ВСЕГО» — дополнительный фильтр, а не гарантия 100% точности: сверяйте с фото и выпиской.</div>';
+    if (!st && !totalRows) {
+      return '<span class="ocr-total-muted">Итоговая строка «ВСЕГО» в тексте не найдена — сверка общей суммы по строкам недоступна.</span>' + hint;
+    }
+    if (!st) {
+      return '<div><b>Сумма «Всего» по строкам: ' + fmtHundredths(sumAll) + ' ч</b> · заполнено в ' + filled + ' из ' + totalRows + ' строк с «Всего».</div>' +
+        '<div class="ocr-total-hint">Итоговая строка «ВСЕГО» в тексте не найдена — сверьте сумму с бумажной выпиской вручную. Матсверка — дополнительный фильтр, а не гарантия 100% точности.</div>';
+    }
+    var tc = state.totalCheck || computeStatementTotalCheck(recs, st);
+    state.totalCheck = tc;
+    var head = '<b>ВСЕГО по выписке: ' + fmtHundredths(tc.statement) + ' ч</b> · сумма строк: ' + fmtHundredths(tc.rowsSum) + ' ч';
+    var body;
+    if (tc.status === "ok") {
+      body = '<span class="ocr-ok-mark">✓</span> сходится (' + tc.counted + ' строк).';
+    } else if (tc.status === "incomplete") {
+      body = '<span class="ocr-bad-mark">≠</span> сумма неполная: не заполнено «Всего» в строках — ' + tc.missing + '. ' +
+        'Впишите «Всего» из выписки в каждую смену. Строки не исправляются автоматически; переход к Diff заблокирован.';
+    } else {
+      body = '<span class="ocr-bad-mark">≠</span> расхождение ' + fmtHundredths(Math.abs(tc.delta)) + ' ч. ' +
+        'Строки не исправляются автоматически: найдите ошибку вручную (проверьте часы, даты и «Всего»). Переход к Diff заблокирован.';
+    }
+    return head + ' — ' + body + hint;
+  }
+  function totalSummaryClass() {
+    var tc = state.totalCheck;
+    if (!state.statementTotal || !tc) return " info";
+    return tc.status === "ok" ? " ok" : " bad";
+  }
+  function totalSummaryHtml() {
+    return '<div class="ocr-total-summary' + totalSummaryClass() + '" data-ocr-total-summary="1">' + totalSummaryInner() + '</div>';
   }
   function selected(v, cur) { return v === cur ? " selected" : ""; }
   function placesSelect(field, r) {
@@ -2069,10 +3161,12 @@
   }
   function renderRecordCard(r, idx) {
     var hasErr = recordHasErrors(r);
-    var badge = (r.confirmed && !hasErr) ? '<span class="ocr-badge ok">✓ Подтверждена</span>' :
+    var blocked = recordBlocked(r);
+    var badge = (r.confirmed && !blocked) ? '<span class="ocr-badge ok">✓ Подтверждена</span>' :
       (hasErr ? '<span class="ocr-badge err">Ошибка распознавания</span>' : '<span class="ocr-badge warn">Требует сверки</span>');
-    var disabledAttr = (r.confirmed || hasErr) ? ' disabled' : '';
-    var btnTitle = hasErr ? ' title="Исправьте поля, отмеченные красным"' : '';
+    var blockedReason = (!r.confirmed && blocked) ? recordBlockReason(r) : "";
+    var disabledAttr = (r.confirmed || blocked) ? ' disabled' : '';
+    var btnTitle = blockedReason ? ' title="' + esc(blockedReason) + '"' : '';
     var btnText = r.confirmed ? '✓ Подтверждена' : '✓ Сверил(а) и подтвердить';
     var kk = r.kind || "shift";
     var kindClass = kk === "shift" ? "" : " ocr-kind-nonshift";
@@ -2081,29 +3175,50 @@
       '<button type="button" class="' + (kk === "off" ? "active" : "") + '" data-ocr-kind="off" data-id="' + esc(r.id) + '">Выходной В</button>' +
       '<button type="button" class="' + (kk === "vacation" ? "active" : "") + '" data-ocr-kind="vacation" data-id="' + esc(r.id) + '">Отпуск ОТ</button>' +
       '</div>';
-    return '<div class="ocr-rec' + ((r.confirmed && !hasErr) ? " confirmed" : "") + (hasErr ? " has-error" : "") + kindClass + '" data-ocr-card="' + esc(r.id) + '">' +
+    var showTotal = kk === "shift" || !!r.hasTotal;
+    function fld(field, title, control) {
+      return '<label data-ocr-label="' + field + '" class="' + esc(fieldLabelClass(r, field)) + '">' + title + control +
+        fieldCropHtml(r, field) + verifyButtonHtml(r, field) + '</label>';
+    }
+    return '<div class="ocr-rec' + ((r.confirmed && !blocked) ? " confirmed" : "") + (hasErr ? " has-error" : "") + kindClass + '" data-ocr-card="' + esc(r.id) + '">' +
       '<div class="ocr-rec-head"><b>Строка ' + (idx + 1) + ' · ' + esc(kindLabel(kk)) + '</b>' + badge + '</div>' +
       seg +
       '<div class="ocr-rec-raw"><span>Сырой текст строки:</span> <code>' + esc(r.raw || "—") + '</code></div>' +
       '<div class="ocr-fields">' +
-        '<label data-ocr-label="date" class="' + fieldClass(r, "date").trim() + '">Дата<input type="date" data-ocr-field="date" data-id="' + esc(r.id) + '" value="' + esc(r.date || "") + '"></label>' +
-        '<label data-ocr-label="route" class="ocr-shift-field ' + fieldClass(r, "route").trim() + '">Маршрут<input type="text" data-ocr-field="route" data-id="' + esc(r.id) + '" maxlength="40" value="' + esc(r.route || "") + '"></label>' +
-        '<label data-ocr-label="reportTime" class="ocr-shift-field ocr-clear' + fieldClass(r, "reportTime") + '">Явка<input type="time" data-ocr-field="reportTime" data-id="' + esc(r.id) + '" value="' + esc(r.reportTime || "") + '"></label>' +
-        '<label data-ocr-label="handoverTime" class="ocr-shift-field ocr-clear' + fieldClass(r, "handoverTime") + '">Сдача<input type="time" data-ocr-field="handoverTime" data-id="' + esc(r.id) + '" value="' + esc(r.handoverTime || "") + '"></label>' +
-        '<label data-ocr-label="reportPlace" class="ocr-shift-field ocr-clear' + fieldClass(r, "reportPlace") + '">Место явки' + placesSelect("reportPlace", r) + '</label>' +
-        '<label data-ocr-label="handoverPlace" class="ocr-shift-field ocr-clear' + fieldClass(r, "handoverPlace") + '">Место сдачи' + placesSelect("handoverPlace", r) + '</label>' +
+        fld("date", "Дата", '<input type="date" data-ocr-field="date" data-id="' + esc(r.id) + '" value="' + esc(r.date || "") + '">') +
+        fld("route", "Маршрут", '<input type="text" data-ocr-field="route" data-id="' + esc(r.id) + '" maxlength="40" value="' + esc(r.route || "") + '">') +
+        fld("reportTime", "Явка", '<input type="time" data-ocr-field="reportTime" data-id="' + esc(r.id) + '" value="' + esc(r.reportTime || "") + '">') +
+        fld("handoverTime", "Сдача", '<input type="time" data-ocr-field="handoverTime" data-id="' + esc(r.id) + '" value="' + esc(r.handoverTime || "") + '">') +
+        fld("reportPlace", "Место явки", placesSelect("reportPlace", r)) +
+        fld("handoverPlace", "Место сдачи", placesSelect("handoverPlace", r)) +
+        (showTotal ? fld("totalHours", "Всего, ч", '<input type="text" inputmode="decimal" autocomplete="off" data-ocr-field="totalHours" data-id="' + esc(r.id) + '" maxlength="8" placeholder="8,48" value="' + esc(r.totalHours || "") + '">') : '') +
       '</div>' +
+      '<div class="ocr-total-check' + totalCheckClass(r) + '" data-ocr-total-check="1">' + totalCheckInner(r) + '</div>' +
       '<div class="ocr-rec-foot">' +
-        (hasErr ? '<span class="ocr-rec-block">Сначала исправьте выделенные красным поля</span>' : '') +
+        (blockedReason ? '<span class="ocr-rec-block">' + esc(blockedReason) + '</span>' : '') +
         '<button type="button" class="btn primary small" data-ocr-confirm="' + esc(r.id) + '"' + disabledAttr + btnTitle + '>' + btnText + '</button>' +
       '</div>' +
     '</div>';
   }
+  function reviewCounts() {
+    var recs = state.records || [];
+    var confirmed = recs.filter(function (r) { return r.confirmed && !recordBlocked(r); }).length;
+    var errCount = recs.filter(function (r) { return recordHasErrors(r); }).length;
+    var blockedCount = recs.filter(function (r) { return recordBlocked(r); }).length;
+    return { total: recs.length, confirmed: confirmed, errCount: errCount, blockedCount: blockedCount };
+  }
+  function reviewCountText(c) {
+    return "Подтверждено: " + c.confirmed + " из " + c.total +
+      (c.errCount ? " · ошибок: " + c.errCount : "") +
+      (c.blockedCount > c.errCount ? " · требуют проверки: " + (c.blockedCount - c.errCount) : "");
+  }
   function renderReviewStage() {
     var recs = state.records || [];
-    var confirmed = recs.filter(function (r) { return r.confirmed && !recordHasErrors(r); }).length;
-    var errCount = recs.filter(function (r) { return recordHasErrors(r); }).length;
-    var allOk = recs.length > 0 && confirmed === recs.length && errCount === 0;
+    if (state.statementTotal) state.totalCheck = computeStatementTotalCheck(recs, state.statementTotal);
+    else state.totalCheck = null;
+    var tcBlocked = totalCheckBlocked();
+    var cnt = reviewCounts();
+    var allOk = cnt.total > 0 && cnt.confirmed === cnt.total && cnt.blockedCount === 0 && cnt.errCount === 0 && !tcBlocked;
     var list = recs.length ? recs.map(renderRecordCard).join("") :
       '<div class="sch-empty">Смены не распознаны. Проверьте исходные данные или нажмите «Повторить распознавание».</div>';
     var left = state.mode === "paste" ? renderSourceTextCol() : renderPhotoCol(true);
@@ -2123,10 +3238,12 @@
     return '<div class="ocr-grid">' + left +
       '<div class="ocr-list-col">' +
         '<div class="ocr-top-actions">' + sourceBtn +
-          '<span class="ocr-count">Подтверждено: ' + confirmed + ' из ' + recs.length + (errCount ? ' · ошибок: ' + errCount : '') + '</span>' +
+          '<span class="ocr-count">' + esc(reviewCountText(cnt)) + '</span>' +
         '</div>' +
         (canTessRetry ? '<p class="sch-hint">Встроенный ML Kit не распознал русский текст на этом фото. Нажмите «Повторить с русским словарём» — локальный Tesseract запустится отдельно, только после завершения ML Kit (не одновременно).</p>' : '') +
-        (errCount ? '<div class="ocr-error">Ошибок распознавания: ' + errCount + '. Исправьте выделенные красным поля вручную — такие строки нельзя подтвердить или сохранить, пока ошибка не устранена.</div>' : '') +
+        (cnt.errCount ? '<div class="ocr-error">Ошибок распознавания: ' + cnt.errCount + '. Исправьте выделенные красным поля вручную — такие строки нельзя подтвердить или сохранить, пока ошибка не устранена.</div>' : '') +
+        monthInfoHtml() +
+        totalSummaryHtml() +
         '<div class="ocr-raw-block"><div class="ocr-raw-title">Сырой текст ' + (state.mode === "paste" ? "выписки (вставлен)" : "OCR (источник)") + '</div><pre>' + (rawText ? esc(rawText) : "—") + '</pre></div>' +
         '<div class="ocr-rec-list">' + list + '</div>' +
       '</div></div>' +
@@ -2134,7 +3251,7 @@
         '<button type="button" class="btn ghost small" data-ocr-close="1">Отмена</button>' +
         '<button type="button" class="btn primary small" data-ocr-diff="1"' + (allOk ? '' : ' disabled') + '>Сверить и сравнить (Diff) →</button>' +
       '</div>' +
-      '<p class="sch-hint">Красная рамка — «Ошибка распознавания»: поле не распознано или искажено, строку нельзя подтвердить и сохранить до ручного исправления. Жёлтая рамка — поле требует особого внимания (низкая уверенность OCR). Значения не угадываются и не восстанавливаются из соседних строк; подтверждение каждой строки и применение — только вручную.</p>';
+      '<p class="sch-hint">Красная рамка — «Ошибка распознавания»: поле не распознано или искажено, строку нельзя подтвердить и сохранить до ручного исправления. Жёлтая рамка — низкая уверенность OCR: сверьте значение с фрагментом фото рядом с полем и нажмите «Верно» или исправьте вручную. Значения не угадываются и не восстанавливаются из соседних строк. Сверка «Всего» с (Оконч. − Начало) и суммы строк с «ВСЕГО» — дополнительный фильтр, а не гарантия 100% точности.</p>';
   }
   function shiftLine(sh) {
     if (!sh) return "—";
@@ -2192,7 +3309,7 @@
     return r;
   }
   function allConfirmed() {
-    return state.records.length > 0 && state.records.every(function (r) { return r.confirmed && !recordHasErrors(r); });
+    return state.records.length > 0 && state.records.every(function (r) { return r.confirmed && !recordBlocked(r); });
   }
   function cardNode(r) {
     if (!state.overlay) return null;
@@ -2200,47 +3317,102 @@
     for (var i = 0; i < cards.length; i++) if (cards[i].getAttribute("data-ocr-card") === r.id) return cards[i];
     return null;
   }
+  function ensureCardCrop(r, field, label) {
+    if (!label || !label.querySelector) return;
+    var node = label.querySelector(".ocr-crop");
+    if (fieldBlocked(r, field) && cropBoxFor(r, field)) {
+      if (!node) {
+        node = document.createElement("div");
+        node.className = "ocr-crop";
+        node.setAttribute("data-ocr-crop", field);
+        node.setAttribute("title", "Фрагмент исходного фото: сверьте значение");
+        label.appendChild(node);
+      }
+      applyCropBox(node, r, field);
+    } else if (node && node.parentNode) {
+      node.parentNode.removeChild(node);
+    }
+  }
+  function ensureCardVerify(r, field, label) {
+    if (!label || !label.querySelector) return;
+    var node = label.querySelector(".ocr-verify");
+    if (fieldNeedsVerify(r, field)) {
+      if (!node) {
+        node = document.createElement("button");
+        node.type = "button";
+        node.className = "ocr-verify";
+        node.setAttribute("data-ocr-verify", field);
+        node.setAttribute("data-id", r.id);
+        node.setAttribute("title", "Отметить, что значение сверено с фото или выпиской");
+        node.textContent = "✓ Верно";
+        label.appendChild(node);
+      }
+    } else if (node && node.parentNode) {
+      node.parentNode.removeChild(node);
+    }
+  }
   function refreshRecordCard(r) {
     var card = cardNode(r);
     if (!card) return;
     var hasErr = recordHasErrors(r);
-    card.className = "ocr-rec" + ((r.confirmed && !hasErr) ? " confirmed" : "") + (hasErr ? " has-error" : "");
+    var blocked = recordBlocked(r);
+    var reason = (!r.confirmed && blocked) ? recordBlockReason(r) : "";
+    card.className = "ocr-rec" + ((r.confirmed && !blocked) ? " confirmed" : "") + (hasErr ? " has-error" : "") +
+      ((r.kind || "shift") === "shift" ? "" : " ocr-kind-nonshift");
     var badge = card.querySelector(".ocr-badge");
     if (badge) {
-      badge.className = "ocr-badge " + (hasErr ? "err" : (r.confirmed ? "ok" : "warn"));
-      badge.textContent = hasErr ? "Ошибка распознавания" : (r.confirmed ? "✓ Подтверждена" : "Требует сверки");
+      badge.className = "ocr-badge " + (hasErr ? "err" : ((r.confirmed && !blocked) ? "ok" : "warn"));
+      badge.textContent = hasErr ? "Ошибка распознавания" : ((r.confirmed && !blocked) ? "✓ Подтверждена" : "Требует сверки");
+    }
+    ALL_REVIEW_FIELDS.forEach(function (f) {
+      var lab = card.querySelector('[data-ocr-label="' + f + '"]');
+      if (!lab) return;
+      lab.className = fieldLabelClass(r, f);
+      ensureCardCrop(r, f, lab);
+      ensureCardVerify(r, f, lab);
+    });
+    var check = card.querySelector("[data-ocr-total-check]");
+    if (check) {
+      check.className = "ocr-total-check" + totalCheckClass(r);
+      check.innerHTML = totalCheckInner(r);
     }
     var btn = card.querySelector("[data-ocr-confirm]");
     if (btn) {
-      btn.disabled = !!(r.confirmed || hasErr);
+      btn.disabled = !!(r.confirmed || blocked);
       btn.textContent = r.confirmed ? "✓ Подтверждена" : "✓ Сверил(а) и подтвердить";
-      if (hasErr) btn.setAttribute("title", "Исправьте поля, отмеченные красным");
+      if (reason) btn.setAttribute("title", reason);
       else btn.removeAttribute("title");
     }
     var foot = card.querySelector(".ocr-rec-foot");
     if (foot) {
       var hint = foot.querySelector(".ocr-rec-block");
-      if (hasErr && !hint) {
-        hint = document.createElement("span");
-        hint.className = "ocr-rec-block";
-        hint.textContent = "Сначала исправьте выделенные красным поля";
-        foot.insertBefore(hint, foot.firstChild);
-      } else if (!hasErr && hint && hint.parentNode) {
+      if (reason) {
+        if (!hint) {
+          hint = document.createElement("span");
+          hint.className = "ocr-rec-block";
+          foot.insertBefore(hint, foot.firstChild);
+        }
+        hint.textContent = reason;
+      } else if (hint && hint.parentNode) {
         hint.parentNode.removeChild(hint);
       }
     }
   }
   function refreshReviewChrome() {
     if (!state.overlay) return;
-    var recs = state.records || [];
-    var confirmed = recs.filter(function (r) { return r.confirmed && !recordHasErrors(r); }).length;
-    var errCount = recs.filter(function (r) { return recordHasErrors(r); }).length;
-    var cnt = state.overlay.querySelector(".ocr-count");
-    if (cnt) cnt.textContent = "Подтверждено: " + confirmed + " из " + recs.length + (errCount ? " · ошибок: " + errCount : "");
+    var cnt = reviewCounts();
+    var cntEl = state.overlay.querySelector(".ocr-count");
+    if (cntEl) cntEl.textContent = reviewCountText(cnt);
+    var tcBlocked = totalCheckBlocked();
     var diffBtn = state.overlay.querySelector("[data-ocr-diff]");
-    if (diffBtn) diffBtn.disabled = !(recs.length > 0 && confirmed === recs.length && errCount === 0);
+    if (diffBtn) diffBtn.disabled = !(cnt.total > 0 && cnt.confirmed === cnt.total && cnt.blockedCount === 0 && cnt.errCount === 0 && !tcBlocked);
+    var totalEl = state.overlay.querySelector("[data-ocr-total-summary]");
+    if (totalEl) {
+      totalEl.className = "ocr-total-summary" + totalSummaryClass();
+      totalEl.innerHTML = totalSummaryInner();
+    }
     var sum = state.overlay.querySelector("[data-ocr-error-summary]");
-    if (errCount) {
+    if (cnt.errCount) {
       if (!sum) {
         sum = document.createElement("div");
         sum.className = "ocr-error";
@@ -2248,7 +3420,7 @@
         var anchor = state.overlay.querySelector(".ocr-raw-block") || state.overlay.querySelector(".ocr-list-col");
         if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(sum, anchor);
       }
-      sum.textContent = "Ошибок распознавания: " + errCount + ". Исправьте выделенные красным поля вручную — такие строки нельзя подтвердить или сохранить, пока ошибка не устранена.";
+      sum.textContent = "Ошибок распознавания: " + cnt.errCount + ". Исправьте выделенные красным поля вручную — такие строки нельзя подтвердить или сохранить, пока ошибка не устранена.";
     } else if (sum && sum.parentNode) {
       sum.parentNode.removeChild(sum);
     }
@@ -2336,6 +3508,30 @@
       render();
       return;
     }
+    if ((b = t.closest("[data-ocr-verify]"))) {
+      // Ручная отметка «Верно» у поля с низкой уверенностью (жёлтая рамка):
+      // снимает suspect только у этого поля, значение не пересчитывается.
+      var vId = b.getAttribute("data-id");
+      var vField = b.getAttribute("data-ocr-verify");
+      var vr = readRecordFromDom(vId);
+      if (!vr) return;
+      if ((vr.kind || "shift") === "shift") {
+        vr.route = String(vr.route || "").trim();
+        vr.reportTime = normTime(vr.reportTime);
+        vr.handoverTime = normTime(vr.handoverTime);
+      }
+      if (vField === "totalHours") {
+        var nTotal = normalizeTotalText(vr.totalHours);
+        if (nTotal !== null) vr.totalHours = nTotal;
+      }
+      var wasKindVerify = vr.kind || "shift";
+      markFieldReviewed(vr, vField);
+      if ((vr.kind || "shift") !== wasKindVerify) applyKindRules(vr);
+      vr.confirmed = false;
+      state.error = "";
+      render();
+      return;
+    }
     if ((b = t.closest("[data-ocr-confirm]"))) {
       var id = b.getAttribute("data-ocr-confirm");
       var r = readRecordFromDom(id);
@@ -2353,14 +3549,32 @@
         render();
         return;
       }
+      // «Всего» и жёлтые (низкая уверенность) поля: строку можно подтвердить
+      // только после исправления ошибок и ручной отметки «Верно» у suspect-полей.
+      if (r.hasTotal) evaluateTotal(r);
+      if (recordBlocked(r)) {
+        var whyBlocked = recordBlockReason(r) || "есть непроверенные поля";
+        state.error = "Строка " + fmtDateFull(r.date) + ": " + whyBlocked + ". Пока поле не проверено, строку нельзя подтвердить и сохранить.";
+        render();
+        return;
+      }
       state.error = "";
       r.confirmed = true;
       r.suspect = { date: false, route: false, reportTime: false, handoverTime: false, reportPlace: false, handoverPlace: false };
+      r.totalSuspect = false;
       render();
       return;
     }
     if ((b = t.closest("[data-ocr-diff]"))) {
       if (!allConfirmed()) return;
+      if (totalCheckBlocked()) {
+        var tcs = state.totalCheck || {};
+        state.error = tcs.status === "incomplete"
+          ? "Сумма строк неполная: не заполнено «Всего» в строках — " + (tcs.missing || 0) + ". Впишите «Всего» из выписки, затем повторите сравнение."
+          : "Сумма строк не сходится с «ВСЕГО» (расхождение " + fmtHundredths(Math.abs(tcs.delta || 0)) + " ч). Строки не исправляются автоматически — найдите ошибку вручную, затем повторите сравнение.";
+        render();
+        return;
+      }
       var records = state.records.map(function (r) { return readRecordFromDom(r.id) || r; });
       var bad = [];
       state.records = records.map(function (r) {
@@ -2369,11 +3583,11 @@
           r.reportTime = normTime(r.reportTime);
           r.handoverTime = normTime(r.handoverTime);
         }
-        if (!r.confirmed || anyError(validateRecord(r))) bad.push(r);
+        if (!r.confirmed || anyError(validateRecord(r)) || recordBlocked(r)) bad.push(r);
         return r;
       });
       if (bad.length) {
-        state.error = "Есть строки с ошибками распознавания или без подтверждения. Исправьте их и подтвердите перед сравнением.";
+        state.error = "Есть строки с ошибками распознавания, непроверенными жёлтыми полями или без подтверждения. Исправьте их и подтвердите перед сравнением.";
         render();
         return;
       }
@@ -2394,6 +3608,12 @@
       if (state.applying || !state.diff) return;
       if (!allConfirmed()) {
         state.error = "Не все строки подтверждены или есть ошибки распознавания. Применение заблокировано.";
+        render();
+        return;
+      }
+      if (totalCheckBlocked()) {
+        state.stage = "review";
+        state.error = "Сумма строк не сходится с «ВСЕГО» или неполная. Применение заблокировано — устраните расхождение вручную на экране сверки.";
         render();
         return;
       }
@@ -2443,10 +3663,7 @@
       return;
     }
     var label = t.closest ? t.closest("label") : null;
-    if (label) {
-      var base = (field === "date" || field === "route") ? "" : "ocr-clear";
-      label.className = (base + fieldClass(r, field)).trim() + (field === "route" ? " ocr-shift-field" : "");
-    }
+    if (label) label.className = fieldLabelClass(r, field);
     if (r.confirmed) {
       r.confirmed = false;
       render();
@@ -2466,6 +3683,28 @@
     validateRecord: validateRecord,
     revalidateField: revalidateField,
     recordHasErrors: recordHasErrors,
+    recordBlocked: recordBlocked,
+    recordBlockReason: recordBlockReason,
+    recordHasSuspects: recordHasSuspects,
+    fieldBlocked: fieldBlocked,
+    fieldSuspect: fieldSuspect,
+    fieldNeedsVerify: fieldNeedsVerify,
+    markFieldReviewed: markFieldReviewed,
+    evaluateTotal: evaluateTotal,
+    computeStatementTotalCheck: computeStatementTotalCheck,
+    parseStatementTotal: parseStatementTotal,
+    parseStatementHeader: parseStatementHeader,
+    statementMonthInfo: statementMonthInfo,
+    monthLabelRu: monthLabelRu,
+    normalizeTotalText: normalizeTotalText,
+    parseHundredths: parseHundredths,
+    fmtHundredths: fmtHundredths,
+    timeToMin: timeToMin,
+    durationMinCross: durationMinCross,
+    minutesToHundredths: minutesToHundredths,
+    refreshTotalCheck: refreshTotalCheck,
+    totalCheckBlocked: totalCheckBlocked,
+    getLastParseMeta: function () { return lastParseMeta ? JSON.parse(JSON.stringify(lastParseMeta)) : null; },
     isOffLetter: isOffLetter,
     recordKind: recordKind,
     applyKindRules: applyKindRules,
@@ -2474,7 +3713,28 @@
     buildRowStrips: buildRowStrips,
     findVerticalSeparators: findVerticalSeparators,
     buildTableCells: buildTableCells,
+    detectDeskewAngle: detectDeskewAngle,
+    rotateGray: rotateGray,
+    rotatePoint: rotatePoint,
+    unskewRect: unskewRect,
     renderCellStrip: renderCellStrip,
+    normalizeBox: normalizeBox,
+    buildMlKitEntries: buildMlKitEntries,
+    fieldCropHtml: fieldCropHtml,
+    cropBoxFor: cropBoxFor,
+    applyCropBox: applyCropBox,
+    verifyButtonHtml: verifyButtonHtml,
+    fieldLabelClass: fieldLabelClass,
+    totalCheckInner: totalCheckInner,
+    totalCheckClass: totalCheckClass,
+    totalSummaryClass: totalSummaryClass,
+    monthInfoHtml: monthInfoHtml,
+    totalSummaryInner: totalSummaryInner,
+    totalSummaryHtml: totalSummaryHtml,
+    render: render,
+    onClick: onClick,
+    onInput: onInput,
+    allConfirmed: allConfirmed,
     isHeaderRowText: isHeaderRowText,
     looksLikeRoute: looksLikeRoute,
     isMalformedToken: isMalformedToken,
