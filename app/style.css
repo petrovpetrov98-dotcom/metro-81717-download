@@ -83,6 +83,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .app-shell {
   height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-rows: 62px 38px auto minmax(0, 1fr) 26px;
   position: relative;
@@ -1913,18 +1914,24 @@ body.light .test-pill-bad { color: #7f1d1d !important; }
 
 /* Плавное перелистывание страниц учебников */
 @keyframes bookPageInNext {
-  from { opacity: 0; transform: translate3d(34vw, 0, 0); }
+  from { opacity: 0; transform: translate3d(18vw, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes bookPageInPrev {
-  from { opacity: 0; transform: translate3d(-34vw, 0, 0); }
+  from { opacity: 0; transform: translate3d(-18vw, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 .reader-page.page-enter-next, #readerText.page-enter-next {
-  animation: bookPageInNext 0.27s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  animation: bookPageInNext 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 .reader-page.page-enter-prev, #readerText.page-enter-prev {
-  animation: bookPageInPrev 0.27s cubic-bezier(0.22, 0.8, 0.28, 1) both;
+  animation: bookPageInPrev 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-page.page-enter-next, .reader-page.page-enter-prev,
+  #readerText.page-enter-next, #readerText.page-enter-prev {
+    animation: none !important;
+  }
 }

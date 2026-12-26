@@ -8,6 +8,30 @@
   let activeReaderState = null;
   let readerWindowBound = false;
 
+  const BOOK_PAGE_CACHE = new Map();
+  function bookPageCacheKey(doc, page) { return String(doc || "") + ":" + String(page || ""); }
+  function getCachedBookPage(doc, page) { return BOOK_PAGE_CACHE.get(bookPageCacheKey(doc, page)) || null; }
+  function setCachedBookPage(doc, page, data) {
+    if (!data || !data.ok) return;
+    BOOK_PAGE_CACHE.set(bookPageCacheKey(doc, page), data);
+    if (data.image) { try { const img = new Image(); img.src = data.image; } catch (e) {} }
+    if (BOOK_PAGE_CACHE.size > 40) {
+      const first = BOOK_PAGE_CACHE.keys().next().value;
+      if (first) BOOK_PAGE_CACHE.delete(first);
+    }
+  }
+  function prefetchBookPages(doc, currentPage, totalPages) {
+    [currentPage - 1, currentPage + 1].forEach(function (p) {
+      if (p < 1 || p > totalPages) return;
+      if (getCachedBookPage(doc, p)) return;
+      try {
+        window.MetroApp.apiCall("book_page", doc, p).then(function (data) {
+          if (data && data.ok) setCachedBookPage(doc, p, data);
+        }).catch(function () {});
+      } catch (e) {}
+    });
+  }
+
   function bindReaderWindowDrag() {
     if (readerWindowBound) return;
     readerWindowBound = true;
@@ -404,6 +428,59 @@
     fill.style.width = pct + "%";
   }
 
+  function renderBookPageData(tab, book, data, slideDir) {
+    const stage = window.MetroApp.el("readerStage");
+    const pageBox = window.MetroApp.el("readerPage");
+    const textBox = window.MetroApp.el("readerText");
+    const title = window.MetroApp.el("readerTitle");
+    const input = window.MetroApp.el("pageInput");
+    if (!stage || !pageBox) return;
+    tab.bookPage = data.page;
+    tab.bookPanX = 0; tab.bookPanY = 0;
+    if (input) input.value = data.page;
+    if (title) title.textContent = "стр. " + data.page;
+    const mobLabel = window.MetroApp.el("mobPageLabel");
+    if (mobLabel) mobLabel.textContent = "Стр. " + data.page + " из " + (book ? book.pages : 0);
+    const mobNum = window.MetroApp.el("mobPageNum");
+    if (mobNum) mobNum.textContent = data.page + " / " + (book ? book.pages : 0);
+    updateReaderProgress(tab, data.page, book.pages);
+    pageBox.innerHTML = '<img src="' + window.MetroApp.esc(data.image) + '" alt="Страница ' +
+      data.page + '" draggable="false">';
+    const loadedImg = pageBox.querySelector("img");
+    if (loadedImg) loadedImg.addEventListener("load", function () { applyReaderZoom(tab); });
+    applyReaderZoom(tab);
+    const pageText = data.text || "";
+    tab._bookPageText = pageText;
+    const readable = hasReadableText(pageText);
+    const drawingOnly = isDrawingOnlyText(pageText);
+    if (textBox) {
+      // Плавная смена текста без резкого скачка.
+      textBox.style.transition = "opacity 0.18s ease";
+      textBox.style.opacity = "0";
+      setTimeout(function () {
+        if (drawingOnly) textBox.textContent = "Страница содержит чертёж — показан скан.";
+        else if (readable) textBox.textContent = pageText;
+        else textBox.textContent = "Текст страницы не распознан — показан скан.";
+        textBox.scrollTop = 0;
+        textBox.style.opacity = "1";
+      }, 90);
+    }
+    if (tab.bookViewMode === "text") {
+      tab.bookText = true;
+    } else if (tab.bookViewMode === "scan") {
+      tab.bookText = false;
+    } else {
+      tab.bookText = isMobileReader() && readable;
+    }
+    applyReaderMode(tab);
+    playBookPageEnter(tab, slideDir);
+    window.MetroApp.$$("#tocList .toc-item").forEach(function (btn) {
+      btn.classList.toggle("active", parseInt(btn.dataset.page, 10) === data.page);
+    });
+    const view = window.MetroApp.el("view");
+    if (view) view.scrollTop = 0;
+  }
+
   async function loadBookPage(tab) {
     if (window.MetroModules && window.MetroModules.ranks && tab && tab.bookDoc) {
       window.MetroModules.ranks.track("books", tab.bookDoc + ":" + (tab.bookPage || 1));
@@ -415,8 +492,6 @@
     const stage = window.MetroApp.el("readerStage");
     const pageBox = window.MetroApp.el("readerPage");
     const textBox = window.MetroApp.el("readerText");
-    const title = window.MetroApp.el("readerTitle");
-    const input = window.MetroApp.el("pageInput");
     if (!stage || !pageBox) return;
     pageBox.classList.remove("page-enter-next", "page-enter-prev");
     pageBox.style.transition = "";
@@ -425,53 +500,28 @@
       textBox.classList.remove("page-enter-next", "page-enter-prev");
       textBox.style.transition = "";
       textBox.style.transform = "";
+      textBox.style.opacity = "1";
     }
+
+    const targetPage = tab.bookPage;
+    const cached = getCachedBookPage(tab.bookDoc, targetPage);
+    if (cached) {
+      if (seq !== window.MetroApp.state.bookSeq) return;
+      renderBookPageData(tab, book, cached, slideDir);
+      prefetchBookPages(tab.bookDoc, targetPage, book ? book.pages : 0);
+      return;
+    }
+
     pageBox.innerHTML = '<div class="loading-line"><span class="spinner small"></span>Загрузка страницы…</div>';
     try {
       const data = await window.MetroApp.apiCall("book_page", tab.bookDoc, tab.bookPage);
       if (seq !== window.MetroApp.state.bookSeq) return;
       if (!data || !data.ok) throw new Error((data && data.message) || "не удалось открыть страницу");
-      tab.bookPage = data.page;
-      tab.bookPanX = 0; tab.bookPanY = 0;
-      if (input) input.value = data.page;
-      if (title) title.textContent = "стр. " + data.page;
-      const mobLabel = window.MetroApp.el("mobPageLabel");
-      if (mobLabel) mobLabel.textContent = "Стр. " + data.page + " из " + (book ? book.pages : 0);
-      const mobNum = window.MetroApp.el("mobPageNum");
-      if (mobNum) mobNum.textContent = data.page + " / " + (book ? book.pages : 0);
-      updateReaderProgress(tab, data.page, book.pages);
-      pageBox.innerHTML = '<img src="' + window.MetroApp.esc(data.image) + '" alt="Страница ' +
-        data.page + '" draggable="false">';
-      const loadedImg = pageBox.querySelector("img");
-      if (loadedImg) loadedImg.addEventListener("load", () => applyReaderZoom(tab));
-      applyReaderZoom(tab);
-      const pageText = data.text || "";
-      tab._bookPageText = pageText;
-      const readable = hasReadableText(pageText);
-      const drawingOnly = isDrawingOnlyText(pageText);
-      if (textBox) {
-        if (drawingOnly) textBox.textContent = "Страница содержит чертёж — показан скан.";
-        else if (readable) textBox.textContent = pageText;
-        else textBox.textContent = "Текст страницы не распознан — показан скан.";
-        textBox.scrollTop = 0;
-      }
-      // Выбор пользователя («Текст» или «Скан») сохраняется при перелистывании.
-      if (tab.bookViewMode === "text") {
-        tab.bookText = true;
-      } else if (tab.bookViewMode === "scan") {
-        tab.bookText = false;
-      } else {
-        // По умолчанию на телефоне — «Текст», если есть читаемый текст.
-        tab.bookText = isMobileReader() && readable;
-      }
-      applyReaderMode(tab);
-      playBookPageEnter(tab, slideDir);
-      window.MetroApp.$$("#tocList .toc-item").forEach((btn) => {
-        btn.classList.toggle("active", parseInt(btn.dataset.page, 10) === data.page);
-      });
-      const view = window.MetroApp.el("view");
-      if (view) view.scrollTop = 0;
+      setCachedBookPage(tab.bookDoc, data.page, data);
+      renderBookPageData(tab, book, data, slideDir);
+      prefetchBookPages(tab.bookDoc, data.page, book ? book.pages : 0);
     } catch (err) {
+      if (seq !== window.MetroApp.state.bookSeq) return;
       pageBox.innerHTML = '<div class="empty" style="min-width:320px"><h3>Не удалось загрузить</h3><p>' +
         window.MetroApp.esc(err.message || err) + "</p></div>";
     }

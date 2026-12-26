@@ -228,7 +228,17 @@
       ty = (box.h - (img.naturalHeight || 800)) / 2;
       apply();
     }
+    function sync() {
+      const parsed = (function () {
+        const t = img.style.transform || "";
+        const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(t);
+        if (m) return { tx: parseFloat(m[1]), ty: parseFloat(m[2]), scale: parseFloat(m[3]) };
+        return null;
+      })();
+      if (parsed) { tx = parsed.tx; ty = parsed.ty; scale = parsed.scale; }
+    }
     function zoomAt(factor, cx, cy) {
+      sync();
       const box = stage.getBoundingClientRect();
       const px = cx == null ? box.width / 2 : cx;
       const py = cy == null ? box.height / 2 : cy;
@@ -239,7 +249,7 @@
       scale = next;
       apply();
     }
-    function zoomBy(factor) { zoomAt(factor); }
+    function zoomBy(factor) { sync(); zoomAt(factor); }
 
     img.addEventListener("load", fit);
     if (img.complete && img.naturalWidth) fit();

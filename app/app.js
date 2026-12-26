@@ -1068,7 +1068,7 @@
           const input = el("globalSearch");
           if (input) { input.focus(); input.select(); }
         }, 30);
-      } else if (ctrl && event.key >= "1" && event.key <= "5") {
+      } else if (ctrl && event.key >= "1" && event.key <= "6") {
         event.preventDefault();
         const navIndex = parseInt(event.key, 10) - 1;
         if (NAV[navIndex]) openSection(NAV[navIndex][0]);
