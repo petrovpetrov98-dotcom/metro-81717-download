@@ -52,17 +52,18 @@
 
   #mainnav {
     position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
-    height: auto !important; z-index: 9999 !important; display: flex !important;
+    height: auto !important; min-height: 0 !important; z-index: 9999 !important;
+    padding-top: 6px !important;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px) * 0.5) !important;
+    display: flex !important; align-items: center !important;
     background: var(--panel) !important; border-top: 1px solid var(--line) !important;
-    padding: 4px 2px 4px 2px !important;
-    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
     box-shadow: 0 -6px 20px rgba(0,0,0,0.45) !important;
   }
   #mainnav .nav-btn {
     flex: 1 1 0 !important; min-width: 0 !important;
     display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important;
     gap: 2px !important; font-size: 9px !important; font-weight: 600 !important;
-    padding: 3px 1px !important; border-radius: 8px !important;
+    height: 42px !important; margin: 0 !important; padding: 0 !important; border-radius: 8px !important;
   }
   #mainnav .nav-btn svg { width: 20px !important; height: 20px !important; }
 
