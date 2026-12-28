@@ -8,7 +8,7 @@
   const VK_TIMEOUT = 4500;
   // ID сообщества ВКонтакте, которому принадлежит токен из конфига VK.
   const VK_GROUP_ID = "243219047";
-  const APP_VERSION_FALLBACK = "2.0.44";
+  const APP_VERSION_FALLBACK = "2.0.45";
   const DEV_PASS_SALT = "81717_dev_salt_2026";
   const DEV_PASS_HASH = "8458ac0fc4fddebcbc312e07da2ec58b54274ff5e5b9b7ee83a5ad5207c30d91";
   const INSTALL_ID_KEY = "metro_android_install_id";
@@ -508,6 +508,7 @@
     async class_tests_list() { if (!isUnlocked() && !sessionPassword) return { ok: false, locked: true, tests: [] }; const all = await ensureTests(); const c = JSON.parse(localStorage.getItem("metro_android_custom_tests") || "{}"); const m = Object.assign({}, all, c); return { ok: true, unlocked: true, tests: Object.keys(m).map(id => ({ id: id, title: (m[id] && m[id].title) || id, subtitle: (m[id] && m[id].subtitle) || "", count: ((m[id] && m[id].questions) || []).length })) }; },
     async class_tests_get(id) { if (!isUnlocked() && !sessionPassword) return { ok: false, locked: true }; const all = await ensureTests(); const c = JSON.parse(localStorage.getItem("metro_android_custom_tests") || "{}"); const t = c[id] || all[id]; return t ? { ok: true, test: t } : { ok: false, message: "Тест не найден" }; },
     async class_tests_import_local() { return new Promise((resolve) => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".mtest,.json,*/*"; inp.onchange = async () => { const file = inp.files && inp.files[0]; if (!file) return resolve({ ok: false, cancelled: true }); try { const parsed = JSON.parse(await file.text()); const c = JSON.parse(localStorage.getItem("metro_android_custom_tests") || "{}"); const id = parsed.id || file.name.replace(/\.[^.]+$/, ""); c[id] = parsed; localStorage.setItem("metro_android_custom_tests", JSON.stringify(c)); resolve({ ok: true, id: id }); } catch (e) { resolve({ ok: false, message: "Ошибка чтения файла: " + (e.message || e) }); } }; inp.click(); }); },
+    async class_tests_import_file(payload) { try { const name = String((payload && payload.name) || "test"); if (/\.mtest$/i.test(name)) return { ok: false, message: "Формат .mtest импортируется в ПК-версии" }; const b64 = String((payload && payload.data) || ""); const bin = atob(b64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); const text = new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, ""); const parsed = JSON.parse(text); if (!parsed || typeof parsed !== "object") throw new Error("неверный формат"); const c = JSON.parse(localStorage.getItem("metro_android_custom_tests") || "{}"); const id = String(parsed.id || name.replace(/\.[^.]+$/, "") || "test"); parsed.id = id; c[id] = parsed; localStorage.setItem("metro_android_custom_tests", JSON.stringify(c)); return { ok: true, id: id, title: (parsed.title || id) }; } catch (e) { return { ok: false, message: "Не удалось добавить тест: " + (e.message || e) }; } },
     async check_update() {
       try {
         const b = bundle();

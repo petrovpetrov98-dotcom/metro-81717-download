@@ -2,13 +2,13 @@
 (function () {
   "use strict";
 
-  var VERSION = "2.0.44-ios";
+  var VERSION = "2.0.45-ios";
   var CORE_CACHE = "metro81717-core-" + VERSION;
   var DATA_CACHE = "metro81717-data-" + VERSION;
   var IMAGE_CACHE = "metro81717-img-" + VERSION;
 
   // Лимит числа картинок в кэше (в приложении 802 изображения).
-  var IMAGE_MAX_ENTRIES = 1000;
+  var IMAGE_MAX_ENTRIES = 1400;
 
   // Оболочка интерфейса: без неё приложение не запустится офлайн.
   var CORE_ASSETS = [
@@ -170,13 +170,15 @@
       isPrefetch = request.headers.get("X-Offline-Prefetch") === "1";
     } catch (e) {}
 
-    // Картинки: сначала кэш, потом сеть с мягким кэшированием.
+    // Сканы учебников и изображения: стратегия Cache-First.
+    // Сначала отдаём из кэша (мгновенно, в том числе офлайн),
+    // при промахе — сеть и сразу сохраняем ответ в кэш.
     if (isImage) {
       event.respondWith(
         caches.match(request).then(function (hit) {
           if (hit) return hit;
           return fetch(request).then(function (res) {
-            if (res && res.ok && !isPrefetch) cacheImage(request, res.clone());
+            if (res && res.ok) cacheImage(request, res.clone());
             return res;
           });
         })
