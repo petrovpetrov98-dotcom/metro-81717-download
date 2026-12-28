@@ -2344,3 +2344,48 @@ body.light .t2-option.wrong { color: #7f1d1d !important; }
   .t2-option { font-size: 14px; padding: 11px 12px; }
 }
 
+
+/* ============================================================
+   v2.0.46 — предупреждение об актуальности билетов и тестов
+   ============================================================ */
+.exam-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 18px;
+  padding: 18px 20px;
+  border: 3px solid #ff9f1c;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(255, 159, 28, 0.20), rgba(255, 107, 0, 0.10));
+  box-shadow: 0 0 0 1px rgba(255, 159, 28, 0.35), 0 10px 30px rgba(255, 140, 0, 0.20), inset 0 0 24px rgba(255, 159, 28, 0.08);
+  color: #fff4dc;
+}
+.exam-warning-icon {
+  flex: 0 0 auto;
+  font-size: 44px;
+  line-height: 1;
+  filter: drop-shadow(0 0 10px rgba(255, 159, 28, 0.55));
+}
+.exam-warning-body { min-width: 0; }
+.exam-warning-title {
+  margin: 0 0 6px;
+  font-size: clamp(16px, 2.1vw, 22px);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  color: #ffd58a;
+  text-transform: uppercase;
+}
+.exam-warning-text {
+  margin: 0;
+  font-size: clamp(14px, 1.6vw, 17px);
+  font-weight: 600;
+  line-height: 1.5;
+  color: #ffe9c4;
+}
+@media (max-width: 640px) {
+  .exam-warning { gap: 12px; padding: 14px; border-width: 2px; border-radius: 14px; margin-bottom: 14px; }
+  .exam-warning-icon { font-size: 34px; }
+}

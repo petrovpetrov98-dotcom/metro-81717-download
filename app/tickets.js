@@ -6,6 +6,13 @@
 
   window.MetroModules = window.MetroModules || {};
 
+  var WARNING_BANNER_HTML = '<div class="exam-warning" role="alert">' +
+    '<div class="exam-warning-icon" aria-hidden="true">⚠️</div>' +
+    '<div class="exam-warning-body">' +
+      '<div class="exam-warning-title">ВНИМАНИЕ! БИЛЕТЫ И ТЕСТЫ МОГУТ БЫТЬ НЕАКТУАЛЬНЫ</div>' +
+      '<p class="exam-warning-text">Все билеты и тестовые вопросы носят исключительно справочно-ознакомительный характер. В связи с регулярными изменениями в ПТЭ, ИСИ, ИДП, приказах и местных инструкциях формулировки вопросов и правильные ответы могут устаревать. Всегда сверяйтесь с действующей нормативной документацией!</p>' +
+    '</div></div>';
+
   /* ---------- рендер раздела билетов ---------- */
   function renderTickets(tab) {
     if (window.MetroModules && window.MetroModules.ranks && tab && tab.ticketOpen) {
@@ -78,6 +85,7 @@
     const tickets = (current && current.tickets || []).filter(
       (ticket) => ticketMatches(ticket, query));
     return '<div class="view-inner tickets-view"><div class="tickets-wrap">' +
+      WARNING_BANNER_HTML +
       '<div class="tickets-head"><div><h1>Билеты</h1>' +
       "<p>Экзаменационные билеты по классам квалификации · вопросы и ответы</p></div>" +
       '<span class="stat-chip"><b>' +
@@ -134,6 +142,7 @@
       '<button class="ticket-eye-btn' + (selfcheck ? " active" : "") +
       '" id="ticketToggleAnswers">👁 ' + (selfcheck ? "Показать ответы" : "Скрыть ответы") +
       "</button></div></div></div>" +
+      WARNING_BANNER_HTML +
       '<div class="ticket-questions" id="ticketQuestions" style="--ticket-scale:' +
       (tab.ticketFont || 1) + '">' + questions.map((qa, qi) => {
         const hidden = selfcheck && (tab.ticketHiddenQ || {})[qi] !== false;

@@ -15,6 +15,13 @@
   const ICON_PLUS = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
   const ICON_BACK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>';
 
+  const EXAM_WARNING_HTML = '<div class="exam-warning" role="alert">' +
+    '<div class="exam-warning-icon" aria-hidden="true">⚠️</div>' +
+    '<div class="exam-warning-body">' +
+      '<div class="exam-warning-title">ВНИМАНИЕ! БИЛЕТЫ И ТЕСТЫ МОГУТ БЫТЬ НЕАКТУАЛЬНЫ</div>' +
+      '<p class="exam-warning-text">Все билеты и тестовые вопросы носят исключительно справочно-ознакомительный характер. В связи с регулярными изменениями в ПТЭ, ИСИ, ИДП, приказах и местных инструкциях формулировки вопросов и правильные ответы могут устаревать. Всегда сверяйтесь с действующей нормативной документацией!</p>' +
+    '</div></div>';
+
   function esc(v) { return window.MetroApp.esc(v); }
 
   function pluralQuestions(n) {
@@ -373,6 +380,7 @@
           '<button class="t2-add" id="testsAddBtn">' + ICON_PLUS + '<span>Добавить тест</span></button>' +
         '</div>' +
       '</div>' +
+      EXAM_WARNING_HTML +
       (tests.length ? '<div class="t2-list">' + cards + '</div>' : cards) +
       '</div>';
   }
@@ -412,6 +420,7 @@
       }).join("");
 
     return '<div class="view-inner tickets-view t2-page t2-setup-page">' +
+      EXAM_WARNING_HTML +
       '<div class="t2-setup-top"><button class="t2-back" id="testBackToList">' + ICON_BACK + '<span>К списку тестов</span></button></div>' +
       '<div class="t2-setup-card">' +
         '<div class="t2-setup-head">' +
