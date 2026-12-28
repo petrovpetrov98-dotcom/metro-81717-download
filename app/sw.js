@@ -25,6 +25,7 @@
     "./ranks.js",
     "./dev_panel.js",
     "./mobile_qr.js",
+    "./builtin_tests.js",
     "./tests.js",
     "./tickets.js",
     "./schemes.js",

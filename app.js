@@ -9,7 +9,7 @@
   var RELEASE_API = "https://api.github.com/repos/petrovpetrov98-dotcom/metro-81717-download/releases/latest";
   var FALLBACK = {
     apk: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/Metro_81-717.apk",
-    exe: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/download/v2.0.25/81-717.exe"
+    exe: "https://github.com/petrovpetrov98-dotcom/metro-81717-download/releases/latest/download/81-717.exe"
   };
 
   var state = {

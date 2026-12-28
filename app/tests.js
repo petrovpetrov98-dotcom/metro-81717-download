@@ -32,6 +32,27 @@
   }
 
   /* ---------- лучший результат ---------- */
+  function builtinTests() {
+    return (typeof window !== "undefined" && window.__BUILTIN_CLASS_TESTS__) || {};
+  }
+  function builtinMeta(id, t) {
+    const qs = (t && t.questions) || [];
+    let cls = String((t && t.class) || "");
+    if (!cls) { const m = String(id).match(/_(\d)(?:_|$)/); cls = m ? m[1] : "3"; }
+    return {
+      id: id,
+      title: (t && t.title) || id,
+      subtitle: (t && t.subtitle) || "",
+      description: (t && t.description) || "",
+      class: cls,
+      classFilter: cls,
+      questions: qs.length,
+      question_count: qs.length,
+      count: qs.length,
+      encrypted: false
+    };
+  }
+
   function loadBestAll() {
     try {
       const raw = localStorage.getItem(BEST_KEY);
@@ -296,9 +317,17 @@
     try {
       const data = await window.MetroApp.apiCall("class_tests_list");
       if (data && data.ok) {
-        tab.classTests = data.tests || [];
-        tab.classTestsLoaded = true;
         const unlocked = Boolean(data && data.unlocked);
+        const bt = unlocked ? builtinTests() : {};
+        const builtinIds = Object.keys(bt);
+        const list = (data.tests || []).filter(function (x) {
+          return builtinIds.indexOf(String(x.id)) < 0;
+        });
+        if (unlocked) {
+          builtinIds.forEach(function (id) { list.push(builtinMeta(id, bt[id])); });
+        }
+        tab.classTests = list;
+        tab.classTestsLoaded = true;
         if (unlocked !== window.MetroApp.getTestsUnlocked()) {
           window.MetroApp.setTestsUnlocked(unlocked);
           window.MetroApp.render();
@@ -366,7 +395,7 @@
         '</div>' +
         '</article>';
     }).join("") : '<div class="t2-empty"><h3>Для ' + testClass + '-го класса тестов пока нет</h3>' +
-      '<p>Переключите класс или нажмите «+ Добавить тест», чтобы загрузить файл .json или .mtest.</p></div>';
+      '<p>Переключите класс. Встроенные тесты отображаются сразу после ввода пин-кода.</p></div>';
 
     return '<div class="view-inner tickets-view t2-page">' +
       '<div class="t2-head">' +
@@ -639,14 +668,6 @@
           if (res && typeof res.cleanup === "function") res.cleanup();
           window.MetroApp.setTestsUnlocked(true);
           localStorage.setItem("metro_tests_unlocked", "1");
-          try {
-            const imported = await window.MetroApp.apiCall("class_tests_import_local", { password: pwd });
-            if (imported && imported.ok && imported.imported > 0) {
-              window.MetroApp.toast("Автоимпорт тестов: " + imported.imported, "ok");
-            }
-          } catch (err) {
-            window.MetroApp.toast("Импорт тестов: " + (err.message || err), "err");
-          }
           tab.ticketsView = "tests";
           tab.classTestsLoaded = false;
           tab.ticketOpen = null;
@@ -699,9 +720,14 @@
         const id = btn.dataset.id;
         btn.disabled = true;
         try {
-          const res = await window.MetroApp.apiCall("class_tests_get", id);
-          const data = (res && (res.test || res.data)) || res;
-          if (!data || (res && res.ok === false)) { window.MetroApp.toast("Не удалось открыть тест", "err"); return; }
+          let data = builtinTests()[id] || null;
+          if (!data) {
+            let res = null;
+            try { res = await window.MetroApp.apiCall("class_tests_get", id); } catch (e) { res = null; }
+            data = (res && (res.test || res.data)) || res;
+            if (data && res && res.ok === false) data = null;
+          }
+          if (!data) { window.MetroApp.toast("Не удалось открыть тест", "err"); return; }
           data.id = id;
           tab.testStartTestId = id;
           tab.testStartTestData = data;
